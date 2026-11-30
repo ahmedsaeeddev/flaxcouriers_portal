@@ -7,6 +7,7 @@ import { StatusPill } from "../components/ui/Badge";
 import { AppContext } from "../context/AppContext";
 import { useLanguage } from "../context/LanguageContext";
 import { findShipmentByQuery, RETURN_SHIPMENT_STATUSES, sortTimelineEvents } from "../lib/constants";
+import { trackingAliasLabel } from "../lib/trackingBind";
 
 export default function TrackShipment() {
   const { shipments, settings, deliverySheets = [], thirdPartyRiders = [] } = useContext(AppContext);
@@ -186,9 +187,9 @@ export default function TrackShipment() {
                 <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Tracking ID</p>
                 <div className="flex items-center gap-2">
                   <span className="font-display font-bold text-[#0A2342] text-lg">{foundShipment.id}</span>
-                  {(foundShipment.externalRef || foundShipment.shopifyId) && (
+                  {trackingAliasLabel(foundShipment) && (
                     <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
-                      Shopify Order ID: {foundShipment.externalRef || foundShipment.shopifyId}
+                      Linked ID: {trackingAliasLabel(foundShipment)}
                     </span>
                   )}
                   <button onClick={() => handleCopy(foundShipment.id)} className="text-slate-400 hover:text-[#0A2342]">

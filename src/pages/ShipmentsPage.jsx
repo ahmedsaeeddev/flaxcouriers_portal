@@ -10,6 +10,7 @@ import { StatusPill } from "../components/ui/Badge";
 import TrackShipmentModal from "../components/TrackShipmentModal";
 import CreateBookingModal from "../components/CreateBookingModal";
 import EditShipmentModal from "../components/EditShipmentModal";
+import BulkStatusUpdateModal from "../components/BulkStatusUpdateModal";
 import { AppContext } from "../context/AppContext";
 import { useLanguage } from "../context/LanguageContext";
 import {
@@ -21,6 +22,7 @@ import {
   RETURN_SHIPMENT_STATUSES,
 } from "../lib/constants";
 import { generateAWB, generateAWBs, generateLoadSheet, generateBarcodeSheet, exportToCSV } from "../lib/pdfGenerator";
+import { shipmentMatchesTracking, trackingAliasLabel } from "../lib/trackingBind";
 
 function getLocalDateKey(date) {
   const year = date.getFullYear();
@@ -98,6 +100,8 @@ export default function ShipmentsPage({ go }) {
     invoices = [],
     areas = [],
     deleteShipment,
+    updateShipmentDetails,
+    updateShipmentsStatus,
     settings,
     userRole,
   } = useContext(AppContext);
@@ -120,6 +124,8 @@ export default function ShipmentsPage({ go }) {
   const [trackingModalShipment, setTrackingModalShipment] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingShipment, setEditingShipment] = useState(null);
+  const [showBulkStatusModal, setShowBulkStatusModal] = useState(false);
+  const [bulkStatusInitialIds, setBulkStatusInitialIds] = useState([]);
 
   // Load Sheet Modal State with Full Preset, Shipper Search & Parcel Selection
   const [showLoadSheetModal, setShowLoadSheetModal] = useState(false);
@@ -183,7 +189,8 @@ export default function ShipmentsPage({ go }) {
           r.receiverPhone?.toLowerCase().includes(q) ||
           r.sender?.toLowerCase().includes(q) ||
           r.shipperAccNum?.toLowerCase().includes(q) ||
-          r.cod?.toLowerCase().includes(q);
+          r.cod?.toLowerCase().includes(q) ||
+          shipmentMatchesTracking(r, searchValue);
         if (!match) return false;
       }
 
@@ -335,6 +342,20 @@ export default function ShipmentsPage({ go }) {
     URL.revokeObjectURL(url);
   };
 
+  const openBulkStatusModal = (ids = []) => {
+    setBulkStatusInitialIds(ids);
+    setShowBulkStatusModal(true);
+  };
+
+  const handleBulkStatusSubmit = async (ids, status) => {
+    const result = await updateShipmentsStatus(ids, status);
+    if (result?.skipped?.length) {
+      alert(`Updated ${result.updated} parcel(s). Skipped ${result.skipped.length}: ${result.skipped.map((item) => `${item.id} (${item.reason})`).join(", ")}`);
+    }
+    setSelectedIds((current) => current.filter((id) => !ids.includes(id)));
+    return result;
+  };
+
   const handleResetFilters = () => {
     setSearchValue("");
     setStatusFilter("All");
@@ -364,7 +385,12 @@ export default function ShipmentsPage({ go }) {
       alert("Shipment not found");
       return;
     }
-    alert(t("Shipment updated successfully"));
+    try {
+      await updateShipmentDetails(editingShipment.id, updatedData);
+      alert(t("Shipment updated successfully"));
+    } catch (err) {
+      alert(err.message || "Failed to update shipment");
+    }
   };
 
   // Helper for status pill styling matching reference image
@@ -456,18 +482,18 @@ export default function ShipmentsPage({ go }) {
         </div>
 
         {/* Right: Quick Action Controls */}
-        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+        <div className="flex items-center gap-2 w-full sm:w-auto justify-start sm:justify-end overflow-x-auto sm:overflow-visible scrollbar-thin pb-1 sm:pb-0">
           <Button
             variant="outline"
             onClick={openLoadSheetModal}
-            className="!py-1.5 !px-3 !text-xs font-semibold !border-slate-300"
+            className="!py-1.5 !px-3 !text-xs font-semibold !border-slate-300 shrink-0 whitespace-nowrap"
           >
             <ClipboardList size={14} /> {t("Load Sheet")}
           </Button>
           <Button
             variant="outline"
             onClick={handleExportCSV}
-            className="!py-1.5 !px-3 !text-xs font-semibold !border-slate-300"
+            className="!py-1.5 !px-3 !text-xs font-semibold !border-slate-300 shrink-0 whitespace-nowrap"
           >
             <Download size={14} /> {t("Export")}
           </Button>
@@ -478,7 +504,7 @@ export default function ShipmentsPage({ go }) {
               setBarcodeIds(filteredShipments.map((s) => s.id));
               setShowBarcodeModal(true);
             }}
-            className="!py-1.5 !px-3 !text-xs font-semibold !border-slate-300"
+            className="!py-1.5 !px-3 !text-xs font-semibold !border-slate-300 shrink-0 whitespace-nowrap"
             title="Select parcels and download barcode + name labels"
           >
             <Barcode size={14} /> {t("Barcodes")}
@@ -486,14 +512,24 @@ export default function ShipmentsPage({ go }) {
           <Button
             variant="outline"
             onClick={handleBackupJSON}
-            className="!py-1.5 !px-3 !text-xs font-semibold !border-slate-300"
+            className="!py-1.5 !px-3 !text-xs font-semibold !border-slate-300 shrink-0 whitespace-nowrap"
             title="Download all data as JSON backup"
           >
             <FileDown size={14} /> {t("Backup")}
           </Button>
+          {userRole === "admin" && (
+            <Button
+              variant="outline"
+              onClick={() => openBulkStatusModal(selectedIds)}
+              className="!py-1.5 !px-3 !text-xs font-semibold !border-slate-300 shrink-0 whitespace-nowrap"
+              title="Update status for multiple parcels by CN or QR scan"
+            >
+              <CheckSquare size={14} /> {t("Bulk Status")}
+            </Button>
+          )}
           <Button
             onClick={() => setShowCreateModal(true)}
-            className="!bg-[#10b981] hover:!bg-[#059669] !text-white !py-1.5 !px-3.5 !text-xs font-bold shadow-sm"
+            className="!bg-[#10b981] hover:!bg-[#059669] !text-white !py-1.5 !px-3.5 !text-xs font-bold shadow-sm shrink-0 whitespace-nowrap"
           >
             <Plus size={15} /> {t("Book Parcel")}
           </Button>
@@ -989,10 +1025,10 @@ export default function ShipmentsPage({ go }) {
                           <span className="block text-[9px] text-slate-400">S.ORDER#</span>
                           <span className="text-slate-700">{s.orderId || s.id.replace("FLX", "")}</span>
                         </div>
-                        {(s.externalRef || s.shopifyId) && (
+                        {trackingAliasLabel(s) && (
                           <div className="text-[10px] font-mono">
-                            <span className="block text-[9px] text-indigo-400">SHOPIFY ORDER ID</span>
-                            <span className="text-indigo-600 font-bold">{s.externalRef || s.shopifyId}</span>
+                            <span className="block text-[9px] text-indigo-400">LINKED ID</span>
+                            <span className="text-indigo-600 font-bold">{trackingAliasLabel(s)}</span>
                           </div>
                         )}
                       </td>
@@ -1217,6 +1253,14 @@ export default function ShipmentsPage({ go }) {
           >
             <Barcode size={14} /> {t("Barcode Labels")}
           </button>
+          {userRole === "admin" && (
+            <button
+              onClick={() => openBulkStatusModal(selectedIds)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition"
+            >
+              <CheckSquare size={14} className="text-[#F4C430]" /> {t("Update Status")}
+            </button>
+          )}
           <button
             onClick={async () => {
               if (!confirm(`Delete ${selectedIds.length} selected parcel(s)? This cannot be undone.`)) return;
@@ -1235,6 +1279,16 @@ export default function ShipmentsPage({ go }) {
             <X size={16} />
           </button>
         </div>
+      )}
+
+      {showBulkStatusModal && (
+        <BulkStatusUpdateModal
+          isOpen={showBulkStatusModal}
+          onClose={() => setShowBulkStatusModal(false)}
+          shipments={baseShipments}
+          initialShipmentIds={bulkStatusInitialIds}
+          onSubmit={handleBulkStatusSubmit}
+        />
       )}
 
       {/* ── LOAD SHEET & BULK AWB DOWNLOAD MODAL (Full Feature Set) ── */}

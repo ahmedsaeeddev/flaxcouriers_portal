@@ -1053,6 +1053,106 @@ export async function generateDeliverySheetPDF(sheet = {}, settings = {}) {
   doc.save(`${safeId}.pdf`);
 }
 
+export async function generateReturnSheetPDF(sheet = {}, settings = {}) {
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const companyName = settings.companyName || "Flax Couriers";
+  const parcels = sheet.parcels || [];
+  const width = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const left = 12;
+  const right = width - 12;
+  const contentWidth = right - left;
+  const totalCOD = parcels.reduce((sum, parcel) => sum + (Number(parcel.codAmount) || 0), 0);
+  const columns = [
+    { title: "CN #", x: left + 1 },
+    { title: "Consignee", x: left + 31 },
+    { title: "Return Address", x: left + 82 },
+    { title: "City", x: left + 132 },
+    { title: "Reason", x: left + 158 },
+    { title: "Status", x: left + 178 },
+  ];
+  const rowHeight = 18;
+  const truncate = (text, maxWidth) => {
+    let output = String(text || "—");
+    while (output.length > 1 && doc.getTextWidth(output) > maxWidth) {
+      output = `${output.slice(0, -2)}...`;
+    }
+    return output;
+  };
+  let pageNumber = 1;
+  const drawPageHeader = async () => {
+    doc.setFillColor(10, 35, 66);
+    doc.rect(0, 0, width, 31, "F");
+    await addBrandLogo(doc, settings, companyName, left, 2, 40, 27);
+    doc.setTextColor(244, 196, 48);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(13);
+    doc.text(companyName.toUpperCase(), left + 48, 12, { maxWidth: width - left - 60 });
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(10);
+    doc.text(`RETURN SHEET · ${sheet.id || "UNSAVED"}`, left + 48, 22);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.text(`Page ${pageNumber}`, right, 27, { align: "right" });
+
+    doc.setTextColor(10, 35, 66);
+    doc.setFontSize(8);
+    doc.text(`Rider: ${sheet.riderName || "—"}  ·  ${sheet.riderPhone || ""}`, left, 40);
+    doc.text(`${sheet.branch || "—"}  ·  ${sheet.origin || "—"}  ·  ${sheet.area || "—"}  ·  ${sheet.date || "—"}`, left, 46);
+    doc.setFontSize(7.5);
+    doc.text(`${parcels.length} parcels  ·  COD Ref Rs ${totalCOD.toLocaleString()}`, left, 52);
+
+    doc.setFillColor(240, 244, 248);
+    doc.rect(left, 58, contentWidth, 8, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    columns.forEach((column) => doc.text(column.title, column.x, 63.5));
+    doc.setFont("helvetica", "normal");
+    return 68;
+  };
+
+  let y = await drawPageHeader();
+  for (const [index, parcel] of parcels.entries()) {
+    if (y + rowHeight > pageHeight - 12) {
+      doc.addPage();
+      pageNumber += 1;
+      y = await drawPageHeader();
+    }
+    if (index % 2 === 1) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(left, y - 2, contentWidth, rowHeight, "F");
+    }
+
+    const values = [
+      parcel.trackingId || parcel.shipmentId || "—",
+      parcel.cust || "Consignee",
+      parcel.senderAddress || parcel.shipper || "—",
+      parcel.city || "—",
+      parcel.reason || "—",
+      parcel.status || "Return Initiated",
+    ];
+    const maxWidths = [28, 47, 46, 22, 17, 24];
+    doc.setFontSize(7.5);
+    values.forEach((value, valueIndex) => {
+      doc.text(truncate(value, maxWidths[valueIndex]), columns[valueIndex].x, y + 3);
+    });
+    const details = [
+      parcel.receiverPhone && `Receiver: ${parcel.receiverPhone}`,
+      parcel.shipperPhone && `Shipper: ${parcel.shipperPhone}`,
+      parcel.shipmentDate && `Booked: ${parcel.shipmentDate}`,
+      parcel.weight && `${parcel.weight}kg`,
+    ].filter(Boolean).join("  |  ") || "—";
+    doc.setFontSize(6.5);
+    doc.text(doc.splitTextToSize(details, contentWidth - 3), left + 1, y + 9);
+    doc.setDrawColor(230, 234, 239);
+    doc.line(left, y + rowHeight - 1, right, y + rowHeight - 1);
+    y += rowHeight;
+  }
+
+  const safeId = String(sheet.id || "Return_Sheet").replace(/[^\w-]/g, "_");
+  doc.save(`${safeId}.pdf`);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 4. COD STATEMENT PDF
 // ─────────────────────────────────────────────────────────────────────────────

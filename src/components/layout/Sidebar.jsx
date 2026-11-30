@@ -4,7 +4,7 @@ import { auth } from "../../firebase/firebase";
 import {
   LayoutDashboard, Package, PackagePlus, PackageSearch, ClipboardList, Truck, Users, Wallet,
   FileText, BarChart3, Plug, LifeBuoy, Settings, User, LogOut, X, Boxes,
-  ShieldCheck, ShoppingBag, Globe,
+  ShieldCheck, ShoppingBag, Globe, Activity,
 } from "lucide-react";
 import { AppContext } from "../../context/AppContext";
 import { useLanguage } from "../../context/LanguageContext";
@@ -12,7 +12,7 @@ import { ADMIN_NAV_SECTIONS, BRAND_LOGO_URL, CLIENT_NAV_SECTIONS } from "../../l
 
 const ICONS = {
   LayoutDashboard, Package, PackagePlus, PackageSearch, ClipboardList, Truck, Users, Wallet,
-  FileText, BarChart3, Plug, LifeBuoy, Settings, User, Boxes,
+  FileText, BarChart3, Plug, LifeBuoy, Settings, User, Boxes, Activity,
 };
 
 export default function Sidebar({ page, setPage, open, setOpen, collapsed, setCollapsed }) {

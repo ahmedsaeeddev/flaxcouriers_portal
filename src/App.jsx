@@ -26,6 +26,8 @@ import CustomersPage from "./pages/CustomersPage";
 import CODPage from "./pages/CODPage";
 import Invoices from "./pages/Invoices";
 import Reports from "./pages/Reports";
+import ActivityLogsPage from "./pages/ActivityLogsPage";
+import ReturnSheetsPage from "./pages/ReturnSheetsPage";
 import ApiIntegration from "./pages/ApiIntegration";
 import SupportTickets from "./pages/SupportTickets";
 import SettingsPage from "./pages/SettingsPage";
@@ -51,6 +53,8 @@ const PAGE_PATHS = {
   cod: "/cod",
   invoices: "/invoices",
   reports: "/reports",
+  "activity-logs": "/activity-logs",
+  "return-sheets": "/return-sheets",
   api: "/integrations/api",
   support: "/support",
   settings: "/settings",
@@ -216,6 +220,14 @@ export default function App() {
             element={userRole === "admin" ? <Invoices go={go} /> : <Navigate to="/invoices" replace />}
           />
           <Route path="reports" element={<Reports go={go} />} />
+          <Route
+            path="activity-logs"
+            element={userRole === "admin" ? <ActivityLogsPage /> : <Navigate to="/shipments" replace />}
+          />
+          <Route
+            path="return-sheets"
+            element={userRole === "admin" ? <ReturnSheetsPage /> : <Navigate to="/shipments" replace />}
+          />
           <Route
             path="integrations/api"
             element={userRole === "admin" ? <ApiIntegration go={go} /> : <Navigate to="/shipments" replace />}

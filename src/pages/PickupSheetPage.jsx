@@ -2,9 +2,10 @@ import React, { useContext, useRef, useState } from "react";
 import { Camera, Check, Plus, Search, Trash2 } from "lucide-react";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
-import QRScannerModal from "../components/QRScannerModal";
+import RiderPickupScannerModal from "../components/RiderPickupScannerModal";
 import { AppContext } from "../context/AppContext";
-import { ARRIVAL_WAITING_STATUSES } from "../lib/constants";
+import { PICKUP_WAITING_STATUSES } from "../lib/constants";
+import { findShipmentByTrackingId, shipmentMatchesTracking } from "../lib/trackingBind";
 
 function getTrackingId(payload) {
   const value = String(payload || "").trim();
@@ -12,6 +13,8 @@ function getTrackingId(payload) {
 
   try {
     const url = new URL(value);
+    const queryId = url.searchParams.get("cn") || url.searchParams.get("trackingId") || url.searchParams.get("id");
+    if (queryId) return decodeURIComponent(queryId);
     return decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || "");
   } catch {
     return value;
@@ -19,7 +22,7 @@ function getTrackingId(payload) {
 }
 
 export default function PickupSheetPage() {
-  const { shipments, markShipmentsArrived } = useContext(AppContext);
+  const { shipments, markShipmentsPickedUp } = useContext(AppContext);
   const [searchValue, setSearchValue] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannedIds, setScannedIds] = useState([]);
@@ -29,17 +32,20 @@ export default function PickupSheetPage() {
 
   const availableShipments = shipments.filter(
     (shipment) =>
-      ARRIVAL_WAITING_STATUSES.includes(shipment.status) &&
-      shipment.arrivalStatus !== "Arrived at Destination Hub" &&
-      !shipment.arrivedAt
+      PICKUP_WAITING_STATUSES.includes(shipment.status) &&
+      shipment.pickupStatus !== "Picked Up"
   );
   const scannedShipments = scannedIds
     .map((id) => shipments.find((shipment) => shipment.id === id))
     .filter(Boolean);
   const filteredShipments = availableShipments.filter((shipment) => {
     const query = searchValue.trim().toLowerCase();
-    return !query || [shipment.id, shipment.cust, shipment.sender, shipment.city]
-      .some((value) => String(value || "").toLowerCase().includes(query));
+    return (
+      !query ||
+      [shipment.id, shipment.cust, shipment.sender, shipment.city]
+        .some((value) => String(value || "").toLowerCase().includes(query)) ||
+      shipmentMatchesTracking(shipment, searchValue)
+    );
   });
 
   const handleScanComplete = (shipmentId) => {
@@ -56,16 +62,14 @@ export default function PickupSheetPage() {
     const trackingId = getTrackingId(payload);
     if (!trackingId) return;
 
-    const shipment = shipments.find(
-      (item) => String(item.id || "").toLowerCase() === trackingId.toLowerCase()
-    );
+    const shipment = findShipmentByTrackingId(shipments, trackingId);
     if (!shipment) {
       setFeedback({ type: "error", text: `Parcel ${trackingId} was not found.` });
       return;
     }
 
-    if (!ARRIVAL_WAITING_STATUSES.includes(shipment.status) || shipment.arrivalStatus === "Arrived at Destination Hub" || shipment.arrivedAt) {
-      setFeedback({ type: "error", text: `Parcel ${trackingId} is not eligible for arrival.` });
+    if (!PICKUP_WAITING_STATUSES.includes(shipment.status) || shipment.pickupStatus === "Picked Up") {
+      setFeedback({ type: "error", text: `Parcel ${trackingId} is not waiting for pickup.` });
       return;
     }
 
@@ -92,10 +96,11 @@ export default function PickupSheetPage() {
     setFeedback(null);
 
     try {
-      const count = await markShipmentsArrived(scannedIds);
+      const count = await markShipmentsPickedUp(scannedIds);
       scannedIdsRef.current = [];
       setScannedIds([]);
-      setFeedback({ type: "success", text: `${count} parcel${count === 1 ? "" : "s"} marked as arrived at station.` });
+      setScannerOpen(false);
+      setFeedback({ type: "success", text: `${count} parcel${count === 1 ? "" : "s"} marked as picked up.` });
     } catch (error) {
       setFeedback({ type: "error", text: error.message || "Could not update the scanned parcels." });
     } finally {
@@ -107,9 +112,9 @@ export default function PickupSheetPage() {
     <div className="space-y-5 p-5 lg:p-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-xl font-bold text-[#0A2342]">Arrival Sheet</h2>
+          <h2 className="font-display text-xl font-bold text-[#0A2342]">Pickup Sheet</h2>
           <p className="mt-1 text-[12.5px] text-slate-400">
-            Scan or add parcels arriving at station, then confirm them together.
+            Scan or add parcels waiting for rider pickup, then confirm them together.
           </p>
         </div>
         <div className="flex gap-2">
@@ -161,7 +166,7 @@ export default function PickupSheetPage() {
         <Card className="p-5">
           <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
             <div>
-              <h3 className="font-semibold text-[#0A2342]">Parcels In Transit</h3>
+              <h3 className="font-semibold text-[#0A2342]">Parcels Available for Pickup</h3>
               <p className="mt-1 text-xs text-slate-400">{filteredShipments.length} shown</p>
             </div>
             <div className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2">
@@ -170,7 +175,7 @@ export default function PickupSheetPage() {
                 value={searchValue}
                 onChange={(event) => setSearchValue(event.target.value)}
                 placeholder="Search parcels"
-                aria-label="Search parcels in transit"
+                aria-label="Search parcels available for pickup"
                 className="w-36 text-xs outline-none"
               />
             </div>
@@ -178,7 +183,7 @@ export default function PickupSheetPage() {
 
           <div className="max-h-80 space-y-2 overflow-y-auto">
             {filteredShipments.length === 0 ? (
-              <p className="py-8 text-center text-sm text-slate-400">No parcels are in transit.</p>
+              <p className="py-8 text-center text-sm text-slate-400">No parcels are available to scan.</p>
             ) : filteredShipments.map((shipment) => {
               const alreadyScanned = scannedIds.includes(shipment.id);
               return (
@@ -210,7 +215,7 @@ export default function PickupSheetPage() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
             <h3 className="font-semibold text-[#0A2342]">Scanned Parcels</h3>
-            <p className="mt-1 text-xs text-slate-400">{scannedShipments.length} ready to mark arrived</p>
+            <p className="mt-1 text-xs text-slate-400">{scannedShipments.length} ready to be picked up</p>
           </div>
           <Button
             variant="navy"
@@ -260,10 +265,13 @@ export default function PickupSheetPage() {
         )}
       </Card>
 
-      <QRScannerModal
+      <RiderPickupScannerModal
         isOpen={scannerOpen}
         onClose={() => setScannerOpen(false)}
-        onScanComplete={handleScanComplete}
+        scannedIds={scannedIds}
+        onScanShipment={(shipment) => handleScanComplete(shipment.id)}
+        onSubmitAll={handleConfirmPickup}
+        submitting={submitting}
       />
     </div>
   );

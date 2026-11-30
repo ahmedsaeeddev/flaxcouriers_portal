@@ -281,7 +281,7 @@ export default function BulkBooking({ go }) {
           )}
 
           <p className="text-[11px] text-slate-400">
-            Note: Shopify Order ID will be merged with the auto-generated tracking ID (e.g., FLX93820123-#1001 becomes FLX93820123-1001). You can track using either the full merged ID or just the Shopify Order ID.
+            Note: Shopify Order ID is linked to the auto-generated FLX tracking ID. You can track the parcel using either the FLX CN or the Shopify Order ID.
           </p>
 
           {imported && (

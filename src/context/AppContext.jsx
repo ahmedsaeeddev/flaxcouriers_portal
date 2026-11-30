@@ -9,20 +9,28 @@ import {
   updateDoc,
   deleteDoc,
   writeBatch,
+  limit,
+  orderBy,
+  query,
 } from "firebase/firestore";
 import { auth, db } from "../firebase/firebase";
 import { seedInitialData } from "../firebase/firestoreHelpers";
 import {
   ACTIVE_SHIPMENT_STATUSES,
-  ARRIVAL_WAITING_STATUSES,
+  ARRIVAL_SCANNABLE_STATUSES,
   DELIVERY_ASSIGNABLE_STATUSES,
   DELIVERY_SHEET_OUTCOME_STATUSES,
   FAILED_DELIVERY_STATUSES,
   PICKUP_WAITING_STATUSES,
   RETURN_SHIPMENT_STATUSES,
+  RETURN_SHEET_ASSIGNABLE_STATUSES,
+  RETURN_SHEET_FINAL_STATUSES,
+  RETURN_SHEET_OUTCOME_STATUSES,
+  SHIPMENT_STATUS_OPTIONS,
   getShipmentProgress,
   getShipmentStatusProgress,
 } from "../lib/constants";
+import { buildTrackingBinding, findAliasClash, findShipmentByTrackingId } from "../lib/trackingBind";
 
 export const AppContext = createContext();
 export const useApp = () => useContext(AppContext);
@@ -61,6 +69,15 @@ const REPEATABLE_DELIVERY_TIMELINE_STATUSES = new Set([
   "Delivered",
 ]);
 
+const RETURN_SHEET_STATUS_ORDER = {
+  "Return Initiated": 0,
+  "Return in Transit": 1,
+  "Return to Origin (RTO)": 2,
+  "Returned to Shipper": 3,
+  "Return Delivered": 3,
+  Returned: 3,
+};
+
 const applyStatusToTimeline = (timeline, status, date, note = "", ts = null) => {
   const tsFields = ts ? { ts } : {};
   // Only stamp events that are still pending — never falsify the timestamp of
@@ -91,11 +108,13 @@ export function AppProvider({ children }) {
   const [customers, setCustomers] = useState([]);
   const [thirdPartyRiders, setThirdPartyRiders] = useState([]);
   const [deliverySheets, setDeliverySheets] = useState([]);
+  const [returnSheets, setReturnSheets] = useState([]);
   const [pickups, setPickups] = useState([]);
   const [invoices, setInvoices] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [areas, setAreas] = useState([]);
   const [notifications, setNotifications] = useState([]);
+  const [activityLogs, setActivityLogs] = useState([]);
   const [settings, setSettings] = useState({
     companyName: "Flax Couriers",
     primaryColor: "#0A2342",
@@ -249,6 +268,16 @@ export function AppProvider({ children }) {
 
         unsubs.push(
           onSnapshot(
+            collection(db, "returnSheets"),
+            (snap) => {
+              setReturnSheets(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
             collection(db, "pickups"),
             (snap) => {
               setPickups(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
@@ -296,6 +325,16 @@ export function AppProvider({ children }) {
                 .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
                 .slice(0, 20);
               setNotifications(notifs);
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, "activityLogs"), orderBy("createdAt", "desc"), limit(1000)),
+            (snap) => {
+              setActivityLogs(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
             },
             onError
           )
@@ -352,14 +391,78 @@ export function AppProvider({ children }) {
     }
   };
 
+  const logActivity = async ({
+    actionType,
+    objectType,
+    objectId,
+    objectRepr,
+    details = {},
+    method = "WEB",
+    ipAddress = "",
+  }) => {
+    try {
+      const actor =
+        userRole === "admin"
+          ? currentUser?.displayName || currentUser?.email || "admin"
+          : currentShipper?.company || currentShipper?.name || currentUser?.email || "client";
+      await addDoc(collection(db, "activityLogs"), {
+        createdAt: Date.now(),
+        createdAtISO: new Date().toISOString(),
+        user: actor,
+        userRole,
+        actionType: String(actionType || "UPDATE").toUpperCase(),
+        objectType: String(objectType || "Unknown"),
+        objectId: String(objectId ?? ""),
+        objectRepr: String(objectRepr ?? objectId ?? ""),
+        ipAddress,
+        method,
+        details: JSON.parse(JSON.stringify(details || {})),
+      });
+    } catch (e) {
+      console.error("Activity log write error:", e);
+    }
+  };
+
   // ── 1. SHIPMENTS MUTATIONS ────────────────────────────────────────────────
 
+  const assertAliasesAvailable = (binding, ignoreId = "") => {
+    const clash = findAliasClash(shipments, binding, ignoreId);
+    if (!clash) return;
+    const alias = binding.shopifyTrackingId || binding.orderId || binding.trackingAliases[0];
+    throw new Error(`Tracking ID ${alias} is already bound to parcel ${clash.id}.`);
+  };
+
+  const generateFlxTrackingId = () => `FLX${Math.floor(10000000 + Math.random() * 89999999)}`;
+
+  const buildUniqueTrackingBinding = (input, existingShipments = shipments) => {
+    let binding = buildTrackingBinding(input);
+    for (
+      let attempt = 0;
+      attempt < 100 && findShipmentByTrackingId(existingShipments, binding.id);
+      attempt++
+    ) {
+      binding = buildTrackingBinding({ ...input, id: generateFlxTrackingId() });
+    }
+    if (findShipmentByTrackingId(existingShipments, binding.id)) {
+      throw new Error("Unable to generate a unique FLX tracking ID.");
+    }
+    return binding;
+  };
+
   const addShipment = async (shipmentData) => {
-    const trackingId = shipmentData.id || "FLX93820" + Math.floor(100 + Math.random() * 899);
+    const trackingId = shipmentData.id || generateFlxTrackingId();
+    const binding = buildUniqueTrackingBinding({ ...shipmentData, id: trackingId });
+    assertAliasesAvailable(binding, binding.id);
     const dateStr = getFormattedDate();
 
     const newShipment = {
-      id: trackingId,
+      id: binding.id,
+      externalRef: binding.externalRef,
+      shopifyId: binding.shopifyId,
+      shopifyTrackingId: binding.shopifyTrackingId,
+      orderId: binding.orderId,
+      apiTrackingNo: binding.apiTrackingNo,
+      trackingAliases: binding.trackingAliases,
       cust: shipmentData.receiverName,
       city: shipmentData.city,
       status: "Booked",
@@ -394,7 +497,14 @@ export function AppProvider({ children }) {
     };
 
     await addDoc(collection(db, "shipments"), newShipment);
-    await addNotification(`New shipment created: ${trackingId} for ${newShipment.cust}`);
+    await addNotification(`New shipment created: ${binding.id} for ${newShipment.cust}`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "Shipment",
+      objectId: binding.id,
+      objectRepr: binding.id,
+      details: { receiver: newShipment.cust, city: newShipment.city, cod: newShipment.cod, shopifyTrackingId: binding.shopifyTrackingId, orderId: binding.orderId },
+    });
 
     // Update customer stats or create new customer
     const existingCustomer = customers.find(
@@ -422,15 +532,25 @@ export function AppProvider({ children }) {
 
   const addBulkShipments = async (shipmentList) => {
     const dateStr = getFormattedDate();
+    const reserved = [];
     for (let index = 0; index < shipmentList.length; index++) {
       const s = shipmentList[index];
-      const autoId = "FLX93820" + Math.floor(1000 + Math.random() * 8999 + index);
-      // Merge Shopify Order ID with auto-generated ID if provided
-      const shopifyId = s.externalRef || s.shopifyId || "";
-      const trackingId = shopifyId ? `${autoId}-${shopifyId.replace(/^#/, "")}` : autoId;
+      const autoId = generateFlxTrackingId();
+      const binding = buildUniqueTrackingBinding({ ...s, id: autoId }, [...shipments, ...reserved]);
+      const clash = findAliasClash([...shipments, ...reserved], binding, binding.id);
+      if (clash) {
+        const alias = binding.shopifyTrackingId || binding.orderId || binding.trackingAliases[0];
+        throw new Error(`Tracking ID ${alias} is already bound to parcel ${clash.id}.`);
+      }
       const codVal = parseInt(s.codAmount) || 0;
       const newItem = {
-        id: trackingId,
+        id: binding.id,
+        externalRef: binding.externalRef,
+        shopifyId: binding.shopifyId,
+        shopifyTrackingId: binding.shopifyTrackingId,
+        orderId: binding.orderId,
+        apiTrackingNo: binding.apiTrackingNo,
+        trackingAliases: binding.trackingAliases,
         cust: s.receiverName || "Walkin Customer",
         city: s.city || "Karachi",
         status: "Booked",
@@ -451,7 +571,6 @@ export function AppProvider({ children }) {
         pieces: parseInt(s.pieces) || 1,
         parcelType: s.parcelType || "Parcel",
         serviceType: s.serviceType || "Standard",
-        externalRef: s.externalRef || s.shopifyId || "",
         instructions: s.instructions || "",
         codStatus: "Pending",
         timeline: [
@@ -464,9 +583,69 @@ export function AppProvider({ children }) {
         ],
         createdAt: Date.now() + index,
       };
+      reserved.push(newItem);
       await addDoc(collection(db, "shipments"), newItem);
     }
     await addNotification(`Bulk imported ${shipmentList.length} shipments.`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "Shipment",
+      objectId: "bulk",
+      objectRepr: `${shipmentList.length} shipments`,
+      details: { count: shipmentList.length, ids: reserved.map((item) => item.id) },
+    });
+  };
+
+  const updateShipmentDetails = async (shipmentId, updates = {}) => {
+    const shipment = shipments.find((item) => item.id === shipmentId);
+    if (!shipment || !shipment._docId) {
+      throw new Error(`Shipment ${shipmentId} could not be found.`);
+    }
+
+    const hasUpdate = (key) => Object.prototype.hasOwnProperty.call(updates, key);
+    const binding = buildTrackingBinding({
+      id: shipment.id,
+      externalRef: hasUpdate("externalRef") ? updates.externalRef : shipment.externalRef,
+      shopifyId: hasUpdate("shopifyId") ? updates.shopifyId : shipment.shopifyId,
+      shopifyTrackingId: hasUpdate("shopifyTrackingId")
+        ? updates.shopifyTrackingId
+        : shipment.shopifyTrackingId || shipment.externalRef || shipment.shopifyId,
+      shopifyOrderId: hasUpdate("shopifyOrderId") ? updates.shopifyOrderId : shipment.shopifyOrderId,
+      shopifyTrackingNumber: hasUpdate("shopifyTrackingNumber")
+        ? updates.shopifyTrackingNumber
+        : shipment.shopifyTrackingNumber,
+      orderId: hasUpdate("orderId") ? updates.orderId : shipment.orderId,
+      apiTrackingNo: hasUpdate("apiTrackingNo") ? updates.apiTrackingNo : shipment.apiTrackingNo,
+      trackingNumber: hasUpdate("trackingNumber") ? updates.trackingNumber : shipment.trackingNumber,
+      trackingNo: hasUpdate("trackingNo") ? updates.trackingNo : shipment.trackingNo,
+      consignmentNo: hasUpdate("consignmentNo") ? updates.consignmentNo : shipment.consignmentNo,
+      cn: hasUpdate("cn") ? updates.cn : shipment.cn,
+      trackingAliases: [
+        ...(Array.isArray(shipment.trackingAliases) ? shipment.trackingAliases : []),
+        ...(Array.isArray(updates.trackingAliases) ? updates.trackingAliases : []),
+      ],
+    }, { rewriteMergedId: false });
+    assertAliasesAvailable(binding, shipment.id);
+
+    const payload = { ...updates };
+    delete payload.id;
+    delete payload._docId;
+    payload.externalRef = binding.externalRef;
+    payload.shopifyId = binding.shopifyId;
+    payload.shopifyTrackingId = binding.shopifyTrackingId;
+    payload.orderId = binding.orderId;
+    payload.apiTrackingNo = binding.apiTrackingNo;
+    payload.trackingAliases = binding.trackingAliases;
+
+    await updateDoc(doc(db, "shipments", shipment._docId), payload);
+    await addNotification(`Shipment ${shipment.id} details updated`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Shipment",
+      objectId: shipment.id,
+      objectRepr: shipment.id,
+      details: { fields: Object.keys(payload) },
+    });
   };
 
   const updateShipmentStatus = async (id, newStatus) => {
@@ -495,6 +674,97 @@ export function AppProvider({ children }) {
         (newStatus !== shipment.status && DELIVERY_ATTEMPT_RESULT_STATUSES.has(newStatus) ? 1 : 0),
     });
     await addNotification(`Shipment ${id} status updated to ${newStatus}`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Shipment",
+      objectId: id,
+      objectRepr: id,
+      details: { status: { old: shipment.status, new: newStatus } },
+    });
+  };
+
+  const updateShipmentsStatus = async (shipmentIds = [], newStatus) => {
+    if (userRole !== "admin") {
+      throw new Error("Only an admin can update shipment status.");
+    }
+    if (!SHIPMENT_STATUS_OPTIONS.includes(newStatus)) {
+      throw new Error("Select a valid shipment status.");
+    }
+
+    const uniqueIds = [...new Set((shipmentIds || []).filter(Boolean))];
+    if (uniqueIds.length === 0) return { updated: 0, skipped: [] };
+
+    const selectedShipments = uniqueIds.map((id) => {
+      const shipment =
+        shipments.find((item) => item.id === id) ||
+        findShipmentByTrackingId(shipments, id);
+      if (!shipment || !shipment._docId) {
+        throw new Error(`Shipment ${id} could not be found.`);
+      }
+      return shipment;
+    });
+
+    const nowStr = `${getFormattedDate()}, ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    const timestamp = Date.now();
+    const newProgress = getShipmentStatusProgress(newStatus);
+    const updates = [];
+    const skipped = [];
+
+    selectedShipments.forEach((shipment) => {
+      const currentProgress = getShipmentProgress(shipment);
+      if (shipment.status === newStatus) {
+        skipped.push({ id: shipment.id, reason: "already set" });
+        return;
+      }
+      if (newProgress !== null && newProgress < currentProgress) {
+        skipped.push({ id: shipment.id, reason: "already ahead" });
+        return;
+      }
+
+      const timelineCopy = applyStatusToTimeline(shipment.timeline, newStatus, nowStr, "", timestamp);
+      updates.push({
+        shipment,
+        payload: {
+          status: newStatus,
+          statusProgress: Math.max(currentProgress, newProgress ?? currentProgress),
+          timeline: timelineCopy,
+          deliveryAttempt:
+            Math.max(0, Number(shipment.deliveryAttempt) || 0) +
+            (DELIVERY_ATTEMPT_RESULT_STATUSES.has(newStatus) ? 1 : 0),
+        },
+      });
+    });
+
+    if (updates.length === 0) {
+      throw new Error(`No parcels could be moved to ${newStatus}.`);
+    }
+
+    for (let index = 0; index < updates.length; index += 400) {
+      const chunk = updates.slice(index, index + 400);
+      const batch = writeBatch(db);
+      chunk.forEach(({ shipment, payload }) => {
+        batch.update(doc(db, "shipments", shipment._docId), payload);
+      });
+      await batch.commit();
+    }
+
+    const updatedIds = updates.map(({ shipment }) => shipment.id);
+    await addNotification(
+      `Updated ${updatedIds.length} parcel${updatedIds.length === 1 ? "" : "s"} to ${newStatus}` +
+        (skipped.length ? ` (${skipped.length} skipped)` : "")
+    );
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Shipment",
+      objectId: "bulk",
+      objectRepr: `${updatedIds.length} parcels`,
+      details: {
+        status: newStatus,
+        ids: updatedIds,
+        skipped,
+      },
+    });
+    return { updated: updatedIds.length, skipped };
   };
 
   const markShipmentsPickedUp = async (shipmentIds = []) => {
@@ -540,6 +810,13 @@ export function AppProvider({ children }) {
 
     await batch.commit();
     await addNotification(`Marked ${selectedShipments.length} parcel${selectedShipments.length === 1 ? "" : "s"} as picked up.`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Shipment",
+      objectId: "bulk",
+      objectRepr: `${selectedShipments.length} parcels`,
+      details: { status: "Picked Up", ids: selectedShipments.map((item) => item.id) },
+    });
     return selectedShipments.length;
   };
 
@@ -552,7 +829,7 @@ export function AppProvider({ children }) {
       if (!shipment || !shipment._docId) {
         throw new Error(`Shipment ${id} could not be found.`);
       }
-      if (!ARRIVAL_WAITING_STATUSES.includes(shipment.status) || shipment.arrivalStatus === "Arrived at Destination Hub") {
+      if (!ARRIVAL_SCANNABLE_STATUSES.includes(shipment.status) || shipment.arrivalStatus === "Arrived at Destination Hub" || shipment.arrivedAt) {
         throw new Error(`Shipment ${id} is not eligible for arrival.`);
       }
       return shipment;
@@ -586,6 +863,13 @@ export function AppProvider({ children }) {
 
     await batch.commit();
     await addNotification(`Marked ${selectedShipments.length} parcel${selectedShipments.length === 1 ? "" : "s"} as arrived at station.`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Shipment",
+      objectId: "bulk",
+      objectRepr: `${selectedShipments.length} parcels`,
+      details: { status: "Arrived at Destination Hub", ids: selectedShipments.map((item) => item.id) },
+    });
     return selectedShipments.length;
   };
 
@@ -605,6 +889,13 @@ export function AppProvider({ children }) {
     }
     await deleteDoc(doc(db, "shipments", shipment._docId));
     await addNotification(`Deleted shipment ${id}`);
+    await logActivity({
+      actionType: "DELETE",
+      objectType: "Shipment",
+      objectId: id,
+      objectRepr: id,
+      details: { receiver: shipment.cust, city: shipment.city },
+    });
   };
 
   const addThirdPartyRider = async (riderData) => {
@@ -628,6 +919,13 @@ export function AppProvider({ children }) {
     const createdRider = { ...rider, _docId: riderRef.id };
     setThirdPartyRiders((current) => [createdRider, ...current.filter((item) => item._docId !== riderRef.id)]);
     await addNotification(`Third-party rider created: ${rider.name}`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "ThirdPartyRider",
+      objectId: rider.riderCode,
+      objectRepr: rider.name,
+      details: { phone: rider.phone, branch: rider.branch, vehicle: rider.vehicleNumber },
+    });
     return createdRider;
   };
 
@@ -649,6 +947,13 @@ export function AppProvider({ children }) {
     }
     await updateDoc(doc(db, "thirdPartyRiders", docId), riderUpdates);
     await addNotification(`Third-party rider updated: ${riderUpdates.name}`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "ThirdPartyRider",
+      objectId: docId,
+      objectRepr: riderUpdates.name,
+      details: { fields: Object.keys(riderUpdates) },
+    });
   };
 
   const createDeliverySheet = async (sheetData) => {
@@ -694,6 +999,12 @@ export function AppProvider({ children }) {
       return {
         shipmentId: shipment.id,
         trackingId: shipment.id,
+        shopifyTrackingId:
+          shipment.shopifyTrackingId ||
+          shipment.externalRef ||
+          shipment.shopifyId ||
+          shipment.apiTrackingNo ||
+          "",
         cust: shipment.cust || "Consignee",
         receiverPhone: shipment.receiverPhone || "",
         receiverAddress: shipment.receiverAddress || "",
@@ -758,6 +1069,13 @@ export function AppProvider({ children }) {
     const createdSheet = { ...sheet, _docId: sheetRef.id };
     setDeliverySheets((current) => [createdSheet, ...current.filter((item) => item._docId !== sheetRef.id)]);
     await addNotification(`Delivery sheet ${sheetId} opened for ${rider.name}.`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "DeliverySheet",
+      objectId: sheetId,
+      objectRepr: sheetId,
+      details: { rider: rider.name, parcels: parcels.length, totalCOD: sheet.totalCOD },
+    });
     return createdSheet;
   };
 
@@ -826,7 +1144,7 @@ export function AppProvider({ children }) {
       dateTime,
       status: nextStatus,
     };
-    const savedParcels = shipmentUpdates.map(({ parcel }) => parcel);
+    const savedParcels = parcels.map((parcel) => ({ ...parcel }));
     const updatedSheet = {
       ...sheet,
       ...updates,
@@ -855,6 +1173,13 @@ export function AppProvider({ children }) {
     });
     await batch.commit();
     await addNotification(`Delivery sheet ${sheet.id} ${nextStatus === "Close" ? "closed" : "saved"}.`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "DeliverySheet",
+      objectId: sheet.id,
+      objectRepr: sheet.id,
+      details: { status: nextStatus, parcels: savedParcels.length },
+    });
   };
 
   // Immediately persist a single parcel's delivery outcome so shipment
@@ -913,6 +1238,336 @@ export function AppProvider({ children }) {
     });
     await batch.commit();
     await addNotification(`Parcel ${shipmentId} marked ${status}.`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "DeliverySheet",
+      objectId: sheet.id,
+      objectRepr: `${sheet.id} / ${shipmentId}`,
+      details: { parcel: shipmentId, status },
+    });
+  };
+
+  const createReturnSheet = async (sheetData) => {
+    if (userRole !== "admin") throw new Error("Only an admin can create return sheets.");
+    const rider = thirdPartyRiders.find(
+      (item) => item._docId === sheetData.riderId && item.active !== false
+    );
+    if (!rider) throw new Error("Select an active third-party rider.");
+
+    const requestedIds = [...new Set((sheetData.parcels || []).map((parcel) => parcel.shipmentId))];
+    if (requestedIds.length === 0) throw new Error("Add at least one parcel to the return sheet.");
+
+    const assignedIds = new Set([
+      ...deliverySheets
+        .filter((sheet) => sheet.status === "Open")
+        .flatMap((sheet) => (sheet.parcels || []).map((parcel) => parcel.shipmentId)),
+      ...returnSheets
+        .filter((sheet) => sheet.status === "Open")
+        .flatMap((sheet) => (sheet.parcels || []).map((parcel) => parcel.shipmentId)),
+    ]);
+
+    const sheetShipments = requestedIds.map((shipmentId) => {
+      const shipment = shipments.find((item) => item.id === shipmentId);
+      if (!shipment || !shipment._docId) throw new Error(`Parcel ${shipmentId} could not be found.`);
+      if (!RETURN_SHEET_ASSIGNABLE_STATUSES.includes(shipment.status)) {
+        throw new Error(`Parcel ${shipmentId} is not eligible for return (${shipment.status}).`);
+      }
+      if (assignedIds.has(shipmentId)) throw new Error(`Parcel ${shipmentId} is already assigned to an open sheet.`);
+      return shipment;
+    });
+
+    const proposedParcels = new Map((sheetData.parcels || []).map((parcel) => [parcel.shipmentId, parcel]));
+    const now = Date.now();
+    const dateTime = new Date(now).toLocaleString();
+    const sheetId = sheetData.id || `RS-${Date.now().toString().slice(-8)}-${Math.floor(100 + Math.random() * 900)}`;
+    const parcels = sheetShipments.map((shipment) => {
+      const proposed = proposedParcels.get(shipment.id) || {};
+      const parcelStatus = proposed.status || "Return Initiated";
+      if (!RETURN_SHEET_OUTCOME_STATUSES.includes(parcelStatus)) {
+        throw new Error(`Status ${parcelStatus} is not valid for return sheet parcels.`);
+      }
+      const currentProgress = getShipmentProgress(shipment);
+      const nextProgress = getShipmentStatusProgress(parcelStatus);
+      const shipmentOrder = RETURN_SHEET_STATUS_ORDER[shipment.status];
+      const parcelOrder = RETURN_SHEET_STATUS_ORDER[parcelStatus];
+      if (nextProgress !== null && nextProgress < currentProgress) {
+        throw new Error(`Parcel ${shipment.id} cannot be moved back to an earlier status.`);
+      }
+      if (shipmentOrder !== undefined && parcelOrder !== undefined && parcelOrder < shipmentOrder) {
+        throw new Error(`Parcel ${shipment.id} cannot be moved back in the return flow.`);
+      }
+      return {
+        shipmentId: shipment.id,
+        trackingId: shipment.id,
+        shopifyTrackingId:
+          shipment.shopifyTrackingId ||
+          shipment.externalRef ||
+          shipment.shopifyId ||
+          shipment.apiTrackingNo ||
+          "",
+        cust: shipment.cust || "Consignee",
+        receiverPhone: shipment.receiverPhone || "",
+        receiverAddress: shipment.receiverAddress || "",
+        city: shipment.city || "",
+        shipper: shipment.sender || "",
+        shipperPhone: shipment.senderPhone || "",
+        senderAddress: shipment.senderAddress || shipment.returnAddress || "",
+        codAmount: parseAmount(shipment.cod),
+        deliveryCharges: parseAmount(shipment.deliveryCharges || shipment.deliveryCharge),
+        shipmentDate: String(shipment.date || ""),
+        weight: Number(shipment.weight) || 0,
+        pieces: Number(shipment.pieces) || 1,
+        status: parcelStatus,
+        reason: String(proposed.reason || shipment.returnReason || ""),
+        proofUrl: String(proposed.proofUrl || ""),
+      };
+    });
+
+    const sheet = {
+      id: sheetId,
+      riderId: rider._docId,
+      riderName: rider.name,
+      riderPhone: rider.phone,
+      branch: String(sheetData.branch || rider.branch || ""),
+      origin: String(sheetData.origin || ""),
+      area: String(sheetData.area || ""),
+      date: String(sheetData.date || new Date().toISOString().slice(0, 10)),
+      time: String(sheetData.time || "00:00"),
+      status: "Open",
+      parcels,
+      totalParcels: parcels.length,
+      totalCOD: parcels.reduce((sum, parcel) => sum + parcel.codAmount, 0),
+      createdBy: currentUser?.displayName || currentUser?.email || "Admin",
+      createdByUid: currentUser?.uid || "",
+      history: [{ action: "Return sheet created", dateTime, status: "Open" }],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const sheetRef = doc(collection(db, "returnSheets"));
+    const batch = writeBatch(db);
+    batch.set(sheetRef, sheet);
+    const parcelsByShipmentId = new Map(parcels.map((parcel) => [parcel.shipmentId, parcel]));
+    sheetShipments.forEach((shipment) => {
+      const parcel = parcelsByShipmentId.get(shipment.id);
+      batch.update(doc(db, "shipments", shipment._docId), {
+        status: parcel.status,
+        statusProgress: Math.max(
+          getShipmentProgress(shipment),
+          getShipmentStatusProgress(parcel.status) ?? getShipmentProgress(shipment)
+        ),
+        returnSheetId: sheetId,
+        timeline: applyStatusToTimeline(shipment.timeline, parcel.status, dateTime, parcel.reason, now),
+      });
+    });
+    await batch.commit();
+    const createdSheet = { ...sheet, _docId: sheetRef.id };
+    setReturnSheets((current) => [createdSheet, ...current.filter((item) => item._docId !== sheetRef.id)]);
+    await addNotification(`Return sheet ${sheetId} opened for ${rider.name}.`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "ReturnSheet",
+      objectId: sheetId,
+      objectRepr: sheetId,
+      details: { rider: rider.name, parcels: parcels.length, totalCOD: sheet.totalCOD },
+    });
+    return createdSheet;
+  };
+
+  const updateReturnSheet = async (sheetDocId, updates) => {
+    if (userRole !== "admin") throw new Error("Only an admin can update return sheets.");
+    const sheet = returnSheets.find((item) => item._docId === sheetDocId);
+    if (!sheet) throw new Error("Return sheet could not be found.");
+    if (sheet.status === "Close") {
+      throw new Error("Closed return sheets are read-only and cannot be reopened or edited.");
+    }
+
+    const nextStatus = updates.status || sheet.status;
+    if (!["Open", "Close"].includes(nextStatus)) throw new Error("Choose Open or Close for the sheet status.");
+
+    const parcels = (updates.parcels || sheet.parcels || []).map((parcel) => ({ ...parcel }));
+    const parcelIds = parcels.map((parcel) => parcel.shipmentId);
+    if (new Set(parcelIds).size !== parcelIds.length) throw new Error("A parcel can appear only once on a return sheet.");
+    if (parcels.length === 0) throw new Error("A return sheet must contain at least one parcel.");
+    if (nextStatus === "Close" && parcels.some((parcel) => !RETURN_SHEET_FINAL_STATUSES.includes(parcel.status))) {
+      throw new Error("Every return parcel must reach Returned to Shipper, Return Delivered, or Returned before closing this sheet.");
+    }
+
+    const otherOpenAssignments = new Set([
+      ...deliverySheets
+        .filter((item) => item.status === "Open")
+        .flatMap((item) => (item.parcels || []).map((parcel) => parcel.shipmentId)),
+      ...returnSheets
+        .filter((item) => item._docId !== sheetDocId && item.status === "Open")
+        .flatMap((item) => (item.parcels || []).map((parcel) => parcel.shipmentId)),
+    ]);
+    if (nextStatus === "Open" && parcelIds.some((id) => otherOpenAssignments.has(id))) {
+      throw new Error("A parcel cannot be assigned to more than one open sheet.");
+    }
+
+    const shipmentUpdates = parcels.map((parcel) => {
+      const shipment = shipments.find((item) => item.id === parcel.shipmentId);
+      if (!shipment || !shipment._docId) throw new Error(`Parcel ${parcel.shipmentId} could not be found.`);
+      if (
+        !RETURN_SHEET_OUTCOME_STATUSES.includes(shipment.status) &&
+        !RETURN_SHEET_ASSIGNABLE_STATUSES.includes(shipment.status)
+      ) {
+        throw new Error(`Parcel ${parcel.shipmentId} is not eligible for return (${shipment.status}).`);
+      }
+      if (!RETURN_SHEET_OUTCOME_STATUSES.includes(parcel.status)) {
+        throw new Error(`Status ${parcel.status} is not valid for return sheet parcels.`);
+      }
+      const nextProgress = getShipmentStatusProgress(parcel.status);
+      const currentProgress = getShipmentProgress(shipment);
+      const bothReturnOutcomes =
+        RETURN_SHEET_OUTCOME_STATUSES.includes(parcel.status) &&
+        RETURN_SHEET_OUTCOME_STATUSES.includes(shipment.status);
+      if (nextProgress !== null && nextProgress < currentProgress && !bothReturnOutcomes) {
+        throw new Error(`Parcel ${parcel.shipmentId} cannot be moved back to an earlier status.`);
+      }
+      const shipmentOrder = RETURN_SHEET_STATUS_ORDER[shipment.status];
+      const parcelOrder = RETURN_SHEET_STATUS_ORDER[parcel.status];
+      if (shipmentOrder !== undefined && parcelOrder !== undefined && parcelOrder < shipmentOrder) {
+        throw new Error(`Parcel ${parcel.shipmentId} cannot be moved back in the return flow.`);
+      }
+      return {
+        parcel: { ...parcel },
+        shipment,
+        nextProgress,
+        currentProgress,
+        statusChanged: parcel.status !== shipment.status,
+      };
+    });
+
+    const previousIds = new Set((sheet.parcels || []).map((parcel) => parcel.shipmentId));
+    const nextIds = new Set(parcelIds);
+    const removedIds = [...previousIds].filter((id) => !nextIds.has(id));
+
+    const nextRiderId = updates.riderId || sheet.riderId;
+    const nextRider = thirdPartyRiders.find(
+      (item) => item._docId === nextRiderId && item.active !== false
+    );
+    if (!nextRider) throw new Error("Select an active third-party rider.");
+
+    const now = Date.now();
+    const dateTime = new Date(now).toLocaleString();
+    const statusChanged = nextStatus !== sheet.status;
+    const historyEntry = {
+      action: statusChanged
+        ? `Return sheet ${nextStatus === "Close" ? "closed" : "reopened"}`
+        : "Return sheet updated",
+      dateTime,
+      status: nextStatus,
+    };
+    const savedParcels = parcels.map((parcel) => ({ ...parcel }));
+    const updatedSheet = {
+      ...sheet,
+      ...updates,
+      riderId: nextRider._docId,
+      riderName: nextRider.name,
+      riderPhone: nextRider.phone,
+      branch: updates.branch !== undefined ? String(updates.branch) : (sheet.branch || nextRider.branch || ""),
+      parcels: savedParcels,
+      status: nextStatus,
+      totalParcels: savedParcels.length,
+      totalCOD: savedParcels.reduce((sum, parcel) => sum + (Number(parcel.codAmount) || 0), 0),
+      history: [...(sheet.history || []), historyEntry],
+      updatedAt: now,
+      ...(nextStatus === "Close" ? { closedAt: now } : { closedAt: null }),
+    };
+    delete updatedSheet._docId;
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, "returnSheets", sheetDocId), updatedSheet);
+    shipmentUpdates.forEach(({ parcel, shipment, nextProgress, currentProgress, statusChanged }) => {
+      batch.update(doc(db, "shipments", shipment._docId), {
+        status: parcel.status,
+        statusProgress: Math.max(currentProgress, nextProgress ?? currentProgress),
+        returnSheetId: sheet.id,
+        ...(statusChanged
+          ? { timeline: applyStatusToTimeline(shipment.timeline, parcel.status, dateTime, parcel.reason, now) }
+          : {}),
+      });
+    });
+    removedIds.forEach((shipmentId) => {
+      const shipment = shipments.find((item) => item.id === shipmentId);
+      if (shipment?._docId) {
+        batch.update(doc(db, "shipments", shipment._docId), { returnSheetId: null });
+      }
+    });
+    await batch.commit();
+    await addNotification(`Return sheet ${sheet.id} ${nextStatus === "Close" ? "closed" : "saved"}.`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "ReturnSheet",
+      objectId: sheet.id,
+      objectRepr: sheet.id,
+      details: { status: nextStatus, parcels: savedParcels.length },
+    });
+  };
+
+  const updateReturnSheetParcelStatus = async (sheetDocId, shipmentId, status) => {
+    if (userRole !== "admin") throw new Error("Only an admin can update return sheets.");
+    const sheet = returnSheets.find((item) => item._docId === sheetDocId);
+    if (!sheet) throw new Error("Return sheet could not be found.");
+    if (sheet.status === "Close") throw new Error("Closed return sheets are read-only.");
+    if (!RETURN_SHEET_OUTCOME_STATUSES.includes(status)) {
+      throw new Error(`Status ${status} is not valid for return sheet parcels.`);
+    }
+    const parcel = (sheet.parcels || []).find((item) => item.shipmentId === shipmentId);
+    if (!parcel) throw new Error(`Parcel ${shipmentId} is not on this return sheet.`);
+
+    const shipment = shipments.find((item) => item.id === shipmentId);
+    if (!shipment || !shipment._docId) throw new Error(`Parcel ${shipmentId} could not be found.`);
+    const timelineHasStatus = (shipment.timeline || []).some(
+      (event) => event.t === status && event.done
+    );
+    if (parcel.status === status && shipment.status === status && timelineHasStatus) return;
+
+    const nextProgress = getShipmentStatusProgress(status);
+    const currentProgress = getShipmentProgress(shipment);
+    const bothReturnOutcomes =
+      RETURN_SHEET_OUTCOME_STATUSES.includes(parcel.status) &&
+      RETURN_SHEET_OUTCOME_STATUSES.includes(shipment.status);
+    if (nextProgress !== null && nextProgress < currentProgress && !bothReturnOutcomes) {
+      throw new Error(`Parcel ${shipmentId} cannot be moved back to an earlier status.`);
+    }
+    const shipmentOrder = RETURN_SHEET_STATUS_ORDER[shipment.status];
+    const statusOrder = RETURN_SHEET_STATUS_ORDER[status];
+    if (shipmentOrder !== undefined && statusOrder !== undefined && statusOrder < shipmentOrder) {
+      throw new Error(`Parcel ${shipmentId} cannot be moved back in the return flow.`);
+    }
+
+    const now = Date.now();
+    const dateTime = new Date(now).toLocaleString();
+    const updatedParcels = (sheet.parcels || []).map((item) =>
+      item.shipmentId === shipmentId ? { ...item, status } : item
+    );
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, "returnSheets", sheetDocId), {
+      parcels: updatedParcels,
+      updatedAt: now,
+      history: [
+        ...(sheet.history || []),
+        { action: `Parcel ${shipmentId} marked ${status}`, dateTime, status },
+      ],
+    });
+    batch.update(doc(db, "shipments", shipment._docId), {
+      status,
+      statusProgress: Math.max(currentProgress, nextProgress ?? currentProgress),
+      returnSheetId: sheet.id,
+      timeline: applyStatusToTimeline(shipment.timeline, status, dateTime, parcel.reason, now),
+    });
+    await batch.commit();
+    await addNotification(`Parcel ${shipmentId} marked ${status}.`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "ReturnSheet",
+      objectId: sheet.id,
+      objectRepr: `${sheet.id} / ${shipmentId}`,
+      details: { parcel: shipmentId, status },
+    });
   };
 
   const releaseCOD = async (id) => {
@@ -920,6 +1575,13 @@ export function AppProvider({ children }) {
     if (!shipment || !shipment._docId) return;
     await updateDoc(doc(db, "shipments", shipment._docId), { codStatus: "Released" });
     await addNotification(`COD amount for shipment ${id} released.`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Shipment",
+      objectId: id,
+      objectRepr: id,
+      details: { codStatus: "Released" },
+    });
   };
 
   // ── 2. PICKUPS MUTATIONS ──────────────────────────────────────────────────
@@ -937,6 +1599,13 @@ export function AppProvider({ children }) {
     };
     await addDoc(collection(db, "pickups"), newPickup);
     await addNotification(`Scheduled new pickup request ${id}`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "Pickup",
+      objectId: id,
+      objectRepr: id,
+      details: { contact: pickupData.contact, parcels: newPickup.parcels, date: pickupData.date },
+    });
     return newPickup;
   };
 
@@ -945,6 +1614,13 @@ export function AppProvider({ children }) {
     if (!pickup || !pickup._docId) return;
     await updateDoc(doc(db, "pickups", pickup._docId), { status });
     await addNotification(`Pickup ${id} status updated to ${status}`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Pickup",
+      objectId: id,
+      objectRepr: id,
+      details: { status },
+    });
   };
 
   const deletePickup = async (id) => {
@@ -952,6 +1628,12 @@ export function AppProvider({ children }) {
     if (pickup && pickup._docId) {
       await deleteDoc(doc(db, "pickups", pickup._docId));
       await addNotification(`Deleted pickup request ${id}`);
+      await logActivity({
+        actionType: "DELETE",
+        objectType: "Pickup",
+        objectId: id,
+        objectRepr: id,
+      });
     }
   };
 
@@ -967,6 +1649,13 @@ export function AppProvider({ children }) {
     };
     await addDoc(collection(db, "customers"), newCust);
     await addNotification(`Added new customer ${newCust.name}`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "Customer",
+      objectId: newCust.name,
+      objectRepr: newCust.name,
+      details: { phone: newCust.phone, city: newCust.city },
+    });
     return newCust;
   };
 
@@ -987,17 +1676,37 @@ export function AppProvider({ children }) {
     };
     await addDoc(collection(db, "customers"), newShipper);
     await addNotification(`Shipper account created: ${newShipper.name} (ID: ${newShipper.accNum})`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "Shipper",
+      objectId: newShipper.accNum,
+      objectRepr: newShipper.name,
+      details: { email: newShipper.email, phone: newShipper.phone, city: newShipper.city },
+    });
     return newShipper;
   };
 
   const updateCustomer = async (docId, updatedData) => {
     await updateDoc(doc(db, "customers", docId), updatedData);
     await addNotification(`Updated customer details`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Customer",
+      objectId: docId,
+      objectRepr: updatedData.name || docId,
+      details: { fields: Object.keys(updatedData) },
+    });
   };
 
   const deleteCustomer = async (docId) => {
     await deleteDoc(doc(db, "customers", docId));
     await addNotification(`Deleted customer record`);
+    await logActivity({
+      actionType: "DELETE",
+      objectType: "Customer",
+      objectId: docId,
+      objectRepr: docId,
+    });
   };
 
   // ── 4. INVOICES MUTATIONS ─────────────────────────────────────────────────
@@ -1025,6 +1734,13 @@ export function AppProvider({ children }) {
     };
     await addDoc(collection(db, "invoices"), newInvoice);
     await addNotification(`Generated Invoice ${id} for ${invoiceData.cust}`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "Invoice",
+      objectId: id,
+      objectRepr: id,
+      details: { customer: invoiceData.cust, amount: newInvoice.amount, status: newInvoice.status },
+    });
     return newInvoice;
   };
 
@@ -1033,6 +1749,13 @@ export function AppProvider({ children }) {
     if (!invoice || !invoice._docId) return;
     await updateDoc(doc(db, "invoices", invoice._docId), { status });
     await addNotification(`Invoice ${id} updated to ${status}`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Invoice",
+      objectId: id,
+      objectRepr: id,
+      details: { status: { old: invoice.status, new: status } },
+    });
   };
 
   const deleteInvoice = async (id) => {
@@ -1040,6 +1763,12 @@ export function AppProvider({ children }) {
     if (invoice && invoice._docId) {
       await deleteDoc(doc(db, "invoices", invoice._docId));
       await addNotification(`Deleted invoice ${id}`);
+      await logActivity({
+        actionType: "DELETE",
+        objectType: "Invoice",
+        objectId: id,
+        objectRepr: id,
+      });
     }
   };
 
@@ -1061,6 +1790,13 @@ export function AppProvider({ children }) {
     };
     await addDoc(collection(db, "tickets"), newTicket);
     await addNotification(`Opened support ticket ${id}`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "Ticket",
+      objectId: id,
+      objectRepr: newTicket.subj,
+      details: { subject: newTicket.subj },
+    });
     return newTicket;
   };
 
@@ -1083,6 +1819,13 @@ export function AppProvider({ children }) {
     }
     await updateDoc(doc(db, "tickets", ticket._docId), updates);
     await addNotification(`Support ticket ${id} updated to ${status}`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Ticket",
+      objectId: id,
+      objectRepr: ticket.subj,
+      details: { status, replied: Boolean(replyText) },
+    });
   };
 
   // ── 6. SETTINGS & PROFILE ─────────────────────────────────────────────────
@@ -1090,11 +1833,25 @@ export function AppProvider({ children }) {
   const updateSettings = async (newSettings) => {
     await setDoc(doc(db, "settings", "global"), { ...settings, ...newSettings }, { merge: true });
     await addNotification("Branding and workspace settings saved.");
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Settings",
+      objectId: "global",
+      objectRepr: settings.companyName || "Workspace",
+      details: { fields: Object.keys(newSettings) },
+    });
   };
 
   const updateProfile = async (newProfile) => {
     await setDoc(doc(db, "profile", "admin"), { ...profile, ...newProfile }, { merge: true });
     await addNotification("Operations profile updated.");
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Profile",
+      objectId: "admin",
+      objectRepr: "Admin Profile",
+      details: { fields: Object.keys(newProfile) },
+    });
   };
 
   // ── 7. COMPUTED LIVE STATS ────────────────────────────────────────────────
@@ -1217,6 +1974,7 @@ export function AppProvider({ children }) {
         customers,
         thirdPartyRiders,
         deliverySheets,
+        returnSheets,
         pickups,
         invoices,
         tickets,
@@ -1224,14 +1982,18 @@ export function AppProvider({ children }) {
         settings,
         profile,
         notifications,
+        activityLogs,
         userRole,
         setUserRole,
         firestoreError,
         // Mutations
         addNotification,
+        logActivity,
         addShipment,
         addBulkShipments,
         updateShipmentStatus,
+        updateShipmentsStatus,
+        updateShipmentDetails,
         markShipmentsPickedUp,
         markShipmentsArrived,
         deleteShipment,
@@ -1240,6 +2002,9 @@ export function AppProvider({ children }) {
         createDeliverySheet,
         updateDeliverySheet,
         updateSheetParcelStatus,
+        createReturnSheet,
+        updateReturnSheet,
+        updateReturnSheetParcelStatus,
         releaseCOD,
         addPickup,
         updatePickupStatus,

@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Search, Package, CornerDownLeft, FileText, Truck, Users, BarChart3, Settings, LifeBuoy, ClipboardList, MapPin, Wallet, FileSpreadsheet, LayoutDashboard, PackagePlus, PackageSearch, Boxes, Plug, User } from "lucide-react";
+import { Search, Package, CornerDownLeft, FileText, Truck, Users, BarChart3, Settings, LifeBuoy, ClipboardList, MapPin, Wallet, FileSpreadsheet, LayoutDashboard, PackagePlus, PackageSearch, Boxes, Plug, User, Activity } from "lucide-react";
 import { AppContext } from "../context/AppContext";
 import { findShipmentByQuery } from "../lib/constants";
 
@@ -16,11 +16,13 @@ const PAGES = [
   { id: "pickup-sheet", label: "Pickup Sheet", icon: ClipboardList, path: "/pickup-sheet" },
   { id: "third-party-riders", label: "Third-Party Riders", icon: Users, path: "/third-party-riders" },
   { id: "delivery-sheets", label: "Delivery Sheets", icon: ClipboardList, path: "/delivery-sheets" },
+  { id: "return-sheets", label: "Return Sheets", icon: ClipboardList, path: "/return-sheets" },
   { id: "new-sheet", label: "New Rider Delivery Sheet", icon: ClipboardList, path: "/delivery-sheets/new" },
   { id: "customers", label: "Shipper Directory & Accounts", icon: Users, path: "/customers" },
   { id: "cod", label: "COD Payout Approvals", icon: Wallet, path: "/cod" },
   { id: "invoices", label: "Merchant Invoices", icon: FileSpreadsheet, path: "/invoices" },
   { id: "reports", label: "Operational Reports", icon: BarChart3, path: "/reports" },
+  { id: "activity-logs", label: "Activity Log", icon: Activity, path: "/activity-logs" },
   { id: "api", label: "API & Store Integration", icon: Plug, path: "/integrations/api" },
   { id: "support", label: "Helpdesk Agent Inbox", icon: LifeBuoy, path: "/support" },
   { id: "settings", label: "Workspace Branding", icon: Settings, path: "/settings" },

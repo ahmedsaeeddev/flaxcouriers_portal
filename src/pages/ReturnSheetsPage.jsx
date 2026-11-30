@@ -1,0 +1,534 @@
+import React, { useContext, useMemo, useState } from "react";
+import { Camera, Eye, FileText, Plus, Search, Trash2, X } from "lucide-react";
+import Button from "../components/ui/Button";
+import Card from "../components/ui/Card";
+import TableShell from "../components/ui/TableShell";
+import BulkStatusScannerModal from "../components/BulkStatusScannerModal";
+import { AppContext } from "../context/AppContext";
+import {
+  RETURN_SHEET_ASSIGNABLE_STATUSES,
+  RETURN_SHEET_OUTCOME_STATUSES,
+} from "../lib/constants";
+import { generateReturnSheetPDF } from "../lib/pdfGenerator";
+import { findShipmentByTrackingId, shipmentMatchesTracking } from "../lib/trackingBind";
+
+const EMPTY_FORM = () => ({
+  riderId: "",
+  branch: "",
+  origin: "",
+  area: "",
+  date: (() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  })(),
+  time: new Date().toTimeString().slice(0, 5),
+  status: "Open",
+  parcels: [],
+});
+
+const createSheetNumber = () =>
+  `RS-${Date.now().toString().slice(-8)}-${Math.floor(100 + Math.random() * 900)}`;
+
+const parseAmount = (value) => Math.max(0, Number(String(value || 0).replace(/[^\d.-]/g, "")) || 0);
+const money = (value) => `Rs ${Number(value || 0).toLocaleString()}`;
+const getRiderLabel = (rider) =>
+  `${rider.name}${rider.riderCode ? ` | ${rider.riderCode}` : ""}${rider.phone ? ` | ${rider.phone}` : ""}`;
+
+function makeSheetParcel(shipment) {
+  return {
+    shipmentId: shipment.id,
+    trackingId: shipment.id,
+    cust: shipment.cust || "Consignee",
+    receiverPhone: shipment.receiverPhone || "",
+    receiverAddress: shipment.receiverAddress || "",
+    city: shipment.city || "",
+    shipper: shipment.sender || "",
+    shipperPhone: shipment.senderPhone || "",
+    senderAddress: shipment.senderAddress || shipment.returnAddress || "",
+    codAmount: parseAmount(shipment.cod),
+    deliveryCharges: parseAmount(shipment.deliveryCharges || shipment.deliveryCharge),
+    shipmentDate: shipment.date || "",
+    weight: Number(shipment.weight) || 0,
+    pieces: Number(shipment.pieces) || 1,
+    status: "Return Initiated",
+    reason: shipment.returnReason || "",
+    proofUrl: "",
+  };
+}
+
+export default function ReturnSheetsPage() {
+  const {
+    shipments,
+    customers,
+    thirdPartyRiders,
+    deliverySheets = [],
+    returnSheets = [],
+    createReturnSheet,
+    updateReturnSheet,
+    updateReturnSheetParcelStatus,
+    settings,
+  } = useContext(AppContext);
+
+  const [searchValue, setSearchValue] = useState("");
+  const [riderFilter, setRiderFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingDocId, setEditingDocId] = useState("");
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [draftSheetNumber, setDraftSheetNumber] = useState(createSheetNumber);
+  const [parcelSearch, setParcelSearch] = useState("");
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const activeRiders = thirdPartyRiders.filter((rider) => rider.active !== false);
+  const selectedSheet = returnSheets.find((sheet) => sheet._docId === editingDocId);
+  const currentParcelIds = useMemo(() => new Set(form.parcels.map((parcel) => parcel.shipmentId)), [form.parcels]);
+
+  const assignedToOtherOpenSheets = useMemo(() => new Set([
+    ...deliverySheets
+      .filter((sheet) => sheet.status === "Open")
+      .flatMap((sheet) => (sheet.parcels || []).map((parcel) => parcel.shipmentId)),
+    ...returnSheets
+      .filter((sheet) => sheet.status === "Open" && sheet._docId !== editingDocId)
+      .flatMap((sheet) => (sheet.parcels || []).map((parcel) => parcel.shipmentId)),
+  ]), [deliverySheets, returnSheets, editingDocId]);
+
+  const eligibleShipments = useMemo(() => shipments.filter((shipment) =>
+    RETURN_SHEET_ASSIGNABLE_STATUSES.includes(shipment.status) &&
+    !assignedToOtherOpenSheets.has(shipment.id)
+  ), [shipments, assignedToOtherOpenSheets]);
+
+  const availableShipments = useMemo(() => eligibleShipments.filter((shipment) => !currentParcelIds.has(shipment.id)), [eligibleShipments, currentParcelIds]);
+
+  const filteredAvailableShipments = useMemo(() => {
+    const query = parcelSearch.trim().toLowerCase();
+    return availableShipments.filter((shipment) =>
+      !query ||
+      [shipment.id, shipment.cust, shipment.city, shipment.sender]
+        .some((value) => String(value || "").toLowerCase().includes(query)) ||
+      shipmentMatchesTracking(shipment, parcelSearch)
+    );
+  }, [availableShipments, parcelSearch]);
+
+  const cityOptions = useMemo(() => [...new Set([
+    ...shipments.map((shipment) => shipment.city),
+    ...customers.map((customer) => customer.city),
+    ...thirdPartyRiders.map((rider) => rider.city),
+    ...returnSheets.map((sheet) => sheet.origin),
+    ...(Array.isArray(settings?.cities) ? settings.cities : []),
+    form.origin,
+  ].filter(Boolean))].sort((a, b) => a.localeCompare(b)), [shipments, customers, thirdPartyRiders, returnSheets, settings?.cities, form.origin]);
+
+  const filteredSheets = useMemo(() => returnSheets.filter((sheet) => {
+    const query = searchValue.trim().toLowerCase();
+    const matchesText = !query || [
+      sheet.id,
+      sheet.riderName,
+      sheet.branch,
+      sheet.area,
+      ...(sheet.parcels || []).map((parcel) => parcel.trackingId || parcel.shipmentId),
+    ].some((value) => String(value || "").toLowerCase().includes(query));
+    const matchesRider = riderFilter === "All" || sheet.riderId === riderFilter;
+    const matchesStatus = statusFilter === "All" || sheet.status === statusFilter;
+    const matchesFrom = !dateFrom || String(sheet.date || "") >= dateFrom;
+    const matchesTo = !dateTo || String(sheet.date || "") <= dateTo;
+    return matchesText && matchesRider && matchesStatus && matchesFrom && matchesTo;
+  }).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)), [returnSheets, searchValue, riderFilter, statusFilter, dateFrom, dateTo]);
+
+  const initializeNewSheet = () => {
+    setEditingDocId("");
+    setDraftSheetNumber(createSheetNumber());
+    setForm({
+      ...EMPTY_FORM(),
+      origin: settings?.defaultOrigin || settings?.originCity || cityOptions[0] || "",
+      riderId: "",
+    });
+    setParcelSearch("");
+    setScannerOpen(false);
+    setFormError("");
+    setEditorOpen(true);
+  };
+
+  const initializeExistingSheet = (sheet) => {
+    setEditingDocId(sheet._docId);
+    setDraftSheetNumber(sheet.id || "");
+    setForm({
+      riderId: sheet.riderId || "",
+      branch: sheet.branch || "",
+      origin: sheet.origin || "",
+      area: sheet.area || "",
+      date: sheet.date || "",
+      time: sheet.time || "",
+      status: sheet.status || "Open",
+      parcels: (sheet.parcels || []).map((parcel) => ({ ...parcel })),
+    });
+    setParcelSearch("");
+    setScannerOpen(false);
+    setFormError("");
+    setEditorOpen(true);
+  };
+
+  const closeEditor = () => {
+    if (submitting) return;
+    setEditorOpen(false);
+    setEditingDocId("");
+    setFormError("");
+  };
+
+  const updateFormField = (field, value) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const addShipmentToSheet = (shipment) => {
+    if (!shipment) return false;
+    if (currentParcelIds.has(shipment.id)) {
+      setFormError(`Parcel ${shipment.id} is already on this return sheet.`);
+      return false;
+    }
+    if (assignedToOtherOpenSheets.has(shipment.id)) {
+      setFormError(`Parcel ${shipment.id} is already assigned to another open sheet.`);
+      return false;
+    }
+    if (!RETURN_SHEET_ASSIGNABLE_STATUSES.includes(shipment.status)) {
+      setFormError(`Parcel ${shipment.id} is not eligible for return while its status is "${shipment.status}".`);
+      return false;
+    }
+    setForm((current) => ({
+      ...current,
+      parcels: current.parcels.some((parcel) => parcel.shipmentId === shipment.id)
+        ? current.parcels
+        : [...current.parcels, makeSheetParcel(shipment)],
+    }));
+    setParcelSearch("");
+    setFormError("");
+    return true;
+  };
+
+  const addParcel = () => {
+    const requestedId = parcelSearch.trim();
+    if (!requestedId) return;
+    const exactMatch = findShipmentByTrackingId(availableShipments, requestedId);
+    const idMatches = availableShipments.filter((item) =>
+      String(item.id || "").toLowerCase().includes(requestedId.toLowerCase()) ||
+      shipmentMatchesTracking(item, requestedId)
+    );
+    const shipment = exactMatch || (idMatches.length === 1 ? idMatches[0] : null);
+    if (!shipment) {
+      setFormError("Enter a valid CN number or choose a matching parcel.");
+      return;
+    }
+    addShipmentToSheet(shipment);
+  };
+
+  const addScannedParcel = (shipment) => {
+    addShipmentToSheet(shipment);
+  };
+
+  const updateParcel = (shipmentId, updates) => {
+    setForm((current) => ({
+      ...current,
+      parcels: current.parcels.map((parcel) =>
+        parcel.shipmentId === shipmentId ? { ...parcel, ...updates } : parcel
+      ),
+    }));
+    if (editingDocId && updates.status && selectedSheet?.parcels?.some((parcel) => parcel.shipmentId === shipmentId)) {
+      updateReturnSheetParcelStatus(editingDocId, shipmentId, updates.status).catch((error) => {
+        setFormError(error.message || "Could not update parcel status.");
+      });
+    }
+  };
+
+  const removeParcel = (shipmentId) => {
+    setForm((current) => ({
+      ...current,
+      parcels: current.parcels.filter((parcel) => parcel.shipmentId !== shipmentId),
+    }));
+  };
+
+  const handleSave = async (afterSave = "stay") => {
+    setFormError("");
+    if (!form.riderId) {
+      setFormError("Select an active rider for this return sheet.");
+      return null;
+    }
+    if (form.parcels.length === 0) {
+      setFormError("Add at least one parcel to the return sheet.");
+      return null;
+    }
+    if (!form.origin.trim() || !form.area.trim()) {
+      setFormError("Select the return origin and area.");
+      return null;
+    }
+
+    setSubmitting(true);
+    try {
+      const selectedRider = activeRiders.find((item) => item._docId === form.riderId);
+      const payload = {
+        ...form,
+        ...(!editingDocId ? { id: draftSheetNumber } : {}),
+        riderName: selectedRider?.name || selectedSheet?.riderName || "",
+        riderPhone: selectedRider?.phone || selectedSheet?.riderPhone || "",
+        parcels: form.parcels,
+      };
+      let savedSheet = null;
+      if (editingDocId) {
+        await updateReturnSheet(editingDocId, payload);
+        savedSheet = { ...selectedSheet, ...payload, _docId: editingDocId };
+      } else {
+        savedSheet = await createReturnSheet(payload);
+        setEditingDocId(savedSheet._docId);
+      }
+      if (afterSave === "close") closeEditor();
+      return savedSheet;
+    } catch (error) {
+      setFormError(error.message || "Could not save this return sheet.");
+      return null;
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toggleSheetStatus = async (sheet) => {
+    if (sheet.status === "Close") return;
+    try {
+      await updateReturnSheet(sheet._docId, { status: "Close" });
+    } catch (error) {
+      alert(error.message || "Could not update the return sheet.");
+    }
+  };
+
+  const handlePrint = (sheetOverride) => {
+    const sheet = sheetOverride || selectedSheet || {
+      ...form,
+      id: editingDocId ? selectedSheet?.id : draftSheetNumber,
+      riderName: activeRiders.find((item) => item._docId === form.riderId)?.name || "",
+    };
+    generateReturnSheetPDF(sheet, settings);
+  };
+
+  return (
+    <div className="space-y-5 p-5 lg:p-8">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-xl font-bold text-[#0A2342]">Return Sheets</h2>
+          <p className="mt-1 text-[12.5px] text-slate-400">
+            Assign failed/return parcels to riders and reconcile return-to-shipper runs.
+          </p>
+        </div>
+        <Button onClick={initializeNewSheet}>
+          <Plus size={16} /> Add Return Sheet
+        </Button>
+      </header>
+
+      <TableShell
+        title="Return Sheets"
+        subtitle="Return manifests, rider assignments, and parcel outcomes"
+        searchValue={searchValue}
+        onSearchChange={(event) => setSearchValue(event.target.value)}
+        searchPlaceholder="Search sheet number, rider, CN, or area..."
+        filters={
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={riderFilter} onChange={(event) => setRiderFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+              <option value="All">All Riders</option>
+              {thirdPartyRiders.map((rider) => <option key={rider._docId} value={rider._docId}>{rider.name}</option>)}
+            </select>
+            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+              <option value="All">Open &amp; Close</option>
+              <option value="Open">Open</option>
+              <option value="Close">Close</option>
+            </select>
+            <input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} aria-label="From date" className="rounded-xl border border-slate-200 px-2.5 py-2 text-sm" />
+            <input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} aria-label="To date" className="rounded-xl border border-slate-200 px-2.5 py-2 text-sm" />
+            <Button type="button" variant="ghost" className="px-3 py-2 text-xs" onClick={() => { setSearchValue(""); setRiderFilter("All"); setStatusFilter("All"); setDateFrom(""); setDateTo(""); }}>
+              Reset
+            </Button>
+          </div>
+        }
+        columns={["RS Number", "Rider", "Origin / Area", "CN List", "Parcels", "Date", "Status", "Actions"]}
+        rows={filteredSheets}
+        renderRow={(sheet) => (
+          <tr key={sheet._docId} className="border-b border-slate-50 hover:bg-slate-50/60">
+            <td className="py-3.5 pr-4 font-semibold text-[#0A2342]">{sheet.id}</td>
+            <td className="py-3.5 pr-4">
+              <p className="font-medium text-slate-700">{sheet.riderName || "Rider"}</p>
+              <p className="text-xs text-slate-400">{sheet.riderPhone || ""}</p>
+            </td>
+            <td className="py-3.5 pr-4 text-slate-500">{[sheet.origin, sheet.area].filter(Boolean).join(" · ") || "—"}</td>
+            <td className="max-w-56 py-3.5 pr-4 text-xs text-slate-500">
+              {(sheet.parcels || []).map((parcel) => parcel.trackingId || parcel.shipmentId).join(", ") || "—"}
+            </td>
+            <td className="py-3.5 pr-4 text-slate-600">{sheet.totalParcels || sheet.parcels?.length || 0}</td>
+            <td className="py-3.5 pr-4 text-slate-500">{sheet.date || "—"}</td>
+            <td className="py-3.5 pr-4">
+              {sheet.status === "Close" ? (
+                <span className="rounded-full bg-rose-100 px-3 py-1 text-xs font-semibold text-rose-700">Close</span>
+              ) : (
+                <button type="button" onClick={() => toggleSheetStatus(sheet)} className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-700" title="Click to close this sheet">
+                  {sheet.status || "Open"}
+                </button>
+              )}
+            </td>
+            <td className="py-3.5">
+              <div className="flex items-center gap-1">
+                <button type="button" onClick={() => initializeExistingSheet(sheet)} aria-label={`Open ${sheet.id}`} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-[#0A2342]">
+                  <Eye size={15} />
+                </button>
+                <button type="button" onClick={() => handlePrint(sheet)} aria-label={`Print ${sheet.id}`} className="rounded-lg p-1.5 text-slate-400 hover:bg-amber-50 hover:text-[#0A2342]">
+                  <FileText size={15} />
+                </button>
+              </div>
+            </td>
+          </tr>
+        )}
+      />
+
+      {editorOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="flex max-h-[calc(100vh-32px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between bg-[#0A2342] px-5 py-3.5 text-white">
+              <h3 className="text-sm font-bold">{editingDocId ? `Edit ${selectedSheet?.id || draftSheetNumber}` : `New ${draftSheetNumber}`}</h3>
+              <button type="button" onClick={closeEditor} className="text-white/60 hover:text-white"><X size={18} /></button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs text-slate-800">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <label className="block">
+                  <span className="mb-1 block font-semibold text-slate-600">Rider</span>
+                  <select value={form.riderId} onChange={(event) => updateFormField("riderId", event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]">
+                    <option value="">Select rider</option>
+                    {activeRiders.map((rider) => <option key={rider._docId} value={rider._docId}>{getRiderLabel(rider)}</option>)}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-semibold text-slate-600">Branch</span>
+                  <input value={form.branch} onChange={(event) => updateFormField("branch", event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]" />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-semibold text-slate-600">Origin</span>
+                  <select value={form.origin} onChange={(event) => updateFormField("origin", event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]">
+                    <option value="">Select city</option>
+                    {cityOptions.map((city) => <option key={city} value={city}>{city}</option>)}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block font-semibold text-slate-600">Area</span>
+                  <input value={form.area} onChange={(event) => updateFormField("area", event.target.value)} placeholder="Return area" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]" />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-slate-600">Date</span>
+                    <input type="date" value={form.date} onChange={(event) => updateFormField("date", event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]" />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-slate-600">Time</span>
+                    <input type="time" value={form.time} onChange={(event) => updateFormField("time", event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]" />
+                  </label>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <p className="font-bold text-slate-700">Add return parcels ({eligibleShipments.length} eligible)</p>
+                  <Button type="button" variant="outline" onClick={() => setScannerOpen(true)} className="px-3 py-2 text-xs">
+                    <Camera size={14} /> Scan CN
+                  </Button>
+                </div>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input value={parcelSearch} onChange={(event) => setParcelSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addParcel(); } }} placeholder="Enter CN / tracking ID and press Add" className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs outline-none focus:border-[#F4C430]" />
+                  </div>
+                  <Button type="button" variant="outline" onClick={addParcel} disabled={!parcelSearch.trim()}>Add</Button>
+                </div>
+                <div className="mt-3 max-h-48 space-y-1 overflow-y-auto">
+                  {filteredAvailableShipments.length === 0 ? (
+                    <p className="py-4 text-center text-slate-400">No eligible return parcels found.</p>
+                  ) : filteredAvailableShipments.slice(0, 30).map((shipment) => (
+                    <div key={shipment.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 bg-white px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-mono text-xs font-bold text-[#0A2342]">{shipment.id}</p>
+                        <p className="truncate text-[11px] text-slate-500">{shipment.cust || "Consignee"} · {shipment.status} · {shipment.city || ""}</p>
+                      </div>
+                      <Button type="button" variant="outline" onClick={() => addShipmentToSheet(shipment)} className="shrink-0 px-3 py-1.5 text-xs">Add</Button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {formError && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{formError}</p>}
+
+              <div className="overflow-hidden rounded-xl border border-slate-200">
+                <div className="border-b border-slate-100 bg-slate-50 px-3 py-2 font-bold text-slate-700">Return parcels ({form.parcels.length})</div>
+                <div className="max-h-72 overflow-y-auto">
+                  {form.parcels.length === 0 ? (
+                    <p className="p-6 text-center text-slate-400">Add parcels manually or scan QR codes to build the return sheet.</p>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 bg-white text-[10px] uppercase tracking-wide text-slate-400">
+                        <tr className="border-b border-slate-100">
+                          <th className="px-3 py-2">CN</th>
+                          <th className="px-3 py-2">Consignee</th>
+                          <th className="px-3 py-2">Return address</th>
+                          <th className="px-3 py-2">Reason</th>
+                          <th className="px-3 py-2">Status</th>
+                          <th className="px-3 py-2 text-right">Remove</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {form.parcels.map((parcel) => (
+                          <tr key={parcel.shipmentId} className="hover:bg-slate-50">
+                            <td className="px-3 py-2 font-mono font-bold text-[#0A2342]">{parcel.trackingId || parcel.shipmentId}</td>
+                            <td className="px-3 py-2 text-slate-600">{parcel.cust || "—"}<div className="text-[10px] text-slate-400">{parcel.city || ""}</div></td>
+                            <td className="max-w-44 px-3 py-2 text-slate-600"><span className="line-clamp-2">{parcel.senderAddress || parcel.shipper || "—"}</span></td>
+                            <td className="px-3 py-2"><input value={parcel.reason || ""} onChange={(event) => updateParcel(parcel.shipmentId, { reason: event.target.value })} className="w-28 rounded-lg border border-slate-200 px-2 py-1 text-xs outline-none focus:border-[#F4C430]" /></td>
+                            <td className="px-3 py-2">
+                              <select value={parcel.status} onChange={(event) => updateParcel(parcel.shipmentId, { status: event.target.value })} className="rounded-lg border border-slate-200 px-2 py-1 text-xs outline-none focus:border-[#F4C430]">
+                                {RETURN_SHEET_OUTCOME_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+                              </select>
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <button type="button" onClick={() => removeParcel(parcel.shipmentId)} className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label={`Remove ${parcel.shipmentId}`}>
+                                <Trash2 size={14} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
+              <span className="text-xs font-bold text-slate-500">{form.parcels.length} parcel{form.parcels.length === 1 ? "" : "s"} on sheet</span>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="ghost" onClick={closeEditor} disabled={submitting}>Cancel</Button>
+                <Button variant="outline" onClick={() => handlePrint()} disabled={form.parcels.length === 0}><FileText size={15} /> Print</Button>
+                {editingDocId && form.status === "Open" && (
+                  <Button variant="outline" onClick={async () => { const saved = await handleSave("stay"); if (saved) { try { await updateReturnSheet(editingDocId, { ...form, status: "Close" }); } catch (error) { setFormError(error.message || "Could not close sheet."); } } }} disabled={submitting || form.parcels.length === 0}>Close Sheet</Button>
+                )}
+                <Button onClick={() => handleSave("stay")} disabled={submitting || form.parcels.length === 0} className="!bg-[#10b981] hover:!bg-[#059669] !text-white">
+                  {submitting ? "Saving..." : editingDocId ? "Save Sheet" : "Create Sheet"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <BulkStatusScannerModal
+        isOpen={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        shipments={eligibleShipments}
+        existingIds={Array.from(currentParcelIds)}
+        onScanShipment={addScannedParcel}
+        title="Return Sheet QR Scanner"
+        subtitle="Scan or enter each CN / tracking ID to add parcels to this return sheet"
+      />
+    </div>
+  );
+}

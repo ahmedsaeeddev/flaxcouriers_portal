@@ -22,7 +22,7 @@ export default function CreateShipment({ go }) {
   const { addShipment, settings, currentUser, currentShipper, customers, userRole } = useContext(AppContext);
   const { t } = useLanguage();
   const isAdmin = userRole === "admin";
-  const [trackingId] = useState("FLX93820" + Math.floor(100 + Math.random() * 899));
+  const [trackingId] = useState(() => `FLX${Math.floor(10000000 + Math.random() * 89999999)}`);
   const [submittedShipment, setSubmittedShipment] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);

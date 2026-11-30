@@ -32,6 +32,8 @@ export default function EditShipmentModal({ isOpen, onClose, shipment, onSave })
     volumetricWeight: "",
     dimensions: "",
     orderId: "",
+    shopifyTrackingId: "",
+    apiTrackingNo: "",
     deliveryProvider: "",
   });
 
@@ -55,6 +57,9 @@ export default function EditShipmentModal({ isOpen, onClose, shipment, onSave })
         volumetricWeight: shipment.volumetricWeight || "",
         dimensions: shipment.dimensions || "",
         orderId: shipment.orderId || "",
+        shopifyTrackingId:
+          shipment.shopifyTrackingId || shipment.externalRef || shipment.shopifyId || "",
+        apiTrackingNo: shipment.apiTrackingNo || "",
         deliveryProvider: shipment.deliveryProvider || "",
       });
     }
@@ -277,6 +282,27 @@ export default function EditShipmentModal({ isOpen, onClose, shipment, onSave })
                   type="text"
                   value={editForm.orderId}
                   onChange={(e) => setEditForm({ ...editForm, orderId: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none focus:border-[#F4C430]"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">{t("Shopify Tracking ID")}</label>
+                <input
+                  type="text"
+                  value={editForm.shopifyTrackingId}
+                  onChange={(e) => setEditForm({ ...editForm, shopifyTrackingId: e.target.value })}
+                  placeholder="e.g., #1001"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none focus:border-[#F4C430]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">{t("API Tracking No")}</label>
+                <input
+                  type="text"
+                  value={editForm.apiTrackingNo}
+                  onChange={(e) => setEditForm({ ...editForm, apiTrackingNo: e.target.value })}
                   className="w-full px-3 py-2 border border-slate-200 rounded-lg outline-none focus:border-[#F4C430]"
                 />
               </div>

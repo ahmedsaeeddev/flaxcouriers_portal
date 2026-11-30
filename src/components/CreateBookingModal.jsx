@@ -72,6 +72,7 @@ export default function CreateBookingModal({ isOpen, onClose }) {
 
     setSubmitting(true);
     try {
+      const externalTrackingId = apiTrackingNo.trim();
       const newShipmentData = {
         id: cn,
         receiverName: consignee.trim(),
@@ -90,6 +91,11 @@ export default function CreateBookingModal({ isOpen, onClose }) {
         serviceType: apiSpType,
         deliveryProvider: riderProvider,
         orderId: orderNumber.trim(),
+        apiTrackingNo: externalTrackingId,
+        shopifyTrackingId:
+          externalTrackingId && externalTrackingId.toUpperCase() !== cn.toUpperCase()
+            ? externalTrackingId
+            : "",
         instructions: replaceNote.trim(),
         paymentType: serviceType,
         tplPaymentStatus,
@@ -257,7 +263,7 @@ export default function CreateBookingModal({ isOpen, onClose }) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Api Tracking No:
+                    Shopify / API Tracking ID:
                   </label>
                   <input
                     type="text"

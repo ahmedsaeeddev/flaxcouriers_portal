@@ -1,3 +1,5 @@
+import { findShipmentByTrackingId, normalizeTrackingKey, shipmentMatchesTracking } from "./trackingBind";
+
 // Flax Couriers brand tokens
 export const NAVY = "#0A2342";
 export const NAVY_LIGHT = "#123566";
@@ -87,6 +89,11 @@ export const ARRIVAL_WAITING_STATUSES = [
   "In Transit",
   "Arrived at Transit Hub",
   "Departed from Transit Hub",
+];
+
+export const ARRIVAL_SCANNABLE_STATUSES = [
+  ...PICKUP_WAITING_STATUSES,
+  ...ARRIVAL_WAITING_STATUSES,
 ];
 
 export const ACTIVE_SHIPMENT_STATUSES = [
@@ -217,6 +224,27 @@ export const DELIVERY_SHEET_OUTCOME_STATUSES = [
   "Exception",
 ];
 
+export const RETURN_SHEET_OUTCOME_STATUSES = [
+  "Return Initiated",
+  "Return in Transit",
+  "Return to Origin (RTO)",
+  "Returned to Shipper",
+  "Return Delivered",
+];
+
+export const RETURN_SHEET_ASSIGNABLE_STATUSES = [
+  ...FAILED_DELIVERY_STATUSES,
+  "Return Initiated",
+  "Return in Transit",
+  "Return to Origin (RTO)",
+];
+
+export const RETURN_SHEET_FINAL_STATUSES = [
+  "Returned to Shipper",
+  "Return Delivered",
+  "Returned",
+];
+
 export const SHIPMENT_STATUS_PROGRESS = {
   Pending: 0,
   Booked: 0,
@@ -339,29 +367,15 @@ export const sortTimelineEvents = (events) => {
     .map((item) => item.event);
 };
 
-// Prioritized shipment lookup for tracking: exact CN → receiver phone →
-// partial CN → consignee name. Returns null when nothing matches.
+// Prioritized shipment lookup for tracking: exact FLX or bound Shopify/API id →
+// receiver phone → partial id → consignee name. Returns null when nothing matches.
 export const findShipmentByQuery = (shipments, query) => {
   const list = Array.isArray(shipments) ? shipments : [];
-  const q = String(query || "").trim().toLowerCase();
+  const q = normalizeTrackingKey(query);
   if (!q) return null;
 
-  const exactCN = list.find((s) => String(s.id || "").toLowerCase() === q);
-  if (exactCN) return exactCN;
-
-  // External store ID (e.g. Shopify order ID imported via bulk CSV)
-  const extRef = list.find((s) =>
-    String(s.externalRef || s.shopifyId || "").toLowerCase() === q
-  );
-  if (extRef) return extRef;
-
-  // Check if query is part of merged ID (e.g., "FLX93820123-#1001" or just "1001")
-  const mergedMatch = list.find((s) => {
-    const id = String(s.id || "").toLowerCase();
-    // Check if the query is contained in the ID (for merged IDs like FLX93820123-1001)
-    return id.includes(q) || q.includes(id);
-  });
-  if (mergedMatch) return mergedMatch;
+  const exact = findShipmentByTrackingId(list, q);
+  if (exact) return exact;
 
   const digits = q.replace(/\D/g, "");
   if (digits.length >= 7) {
@@ -371,13 +385,10 @@ export const findShipmentByQuery = (shipments, query) => {
     if (byPhone) return byPhone;
   }
 
-  const partialCN = list.find((s) => String(s.id || "").toLowerCase().includes(q));
-  if (partialCN) return partialCN;
-
-  const partialExt = list.find((s) =>
-    String(s.externalRef || s.shopifyId || "").toLowerCase().includes(q)
-  );
-  if (partialExt) return partialExt;
+  if (q.length >= 3) {
+    const partial = list.find((s) => shipmentMatchesTracking(s, q));
+    if (partial) return partial;
+  }
 
   return list.find((s) => String(s.cust || "").toLowerCase().includes(q)) || null;
 };
@@ -421,7 +432,7 @@ export const ADMIN_NAV_SECTIONS = [
       { id: "create", label: "Create Booking", icon: "PackagePlus" },
       { id: "area", label: "Area", icon: "ClipboardList" },
       { id: "reasons", label: "Reasons List", icon: "FileText" },
-      { id: "pickup-sheet", label: "Arrival Sheet", icon: "ClipboardList" },
+      { id: "pickup-sheet", label: "Pickup Sheet", icon: "ClipboardList" },
       { id: "track", label: "Parcel Status Tracking", icon: "PackageSearch" },
       { id: "pickups", label: "Dispatch Drivers & Pickups", icon: "Truck" },
     ],
@@ -431,6 +442,7 @@ export const ADMIN_NAV_SECTIONS = [
     items: [
       { id: "third-party-riders", label: "Third-Party Riders", icon: "Users" },
       { id: "delivery-sheets", label: "Delivery Sheets", icon: "ClipboardList" },
+      { id: "return-sheets", label: "Return Sheets", icon: "ClipboardList" },
     ],
   },
   {
@@ -445,6 +457,7 @@ export const ADMIN_NAV_SECTIONS = [
     section: "OPERATION",
     items: [
       { id: "reports", label: "Operational Reports", icon: "BarChart3" },
+      { id: "activity-logs", label: "Activity Log", icon: "Activity" },
       { id: "api", label: "API & Store Integration", icon: "Plug" },
       { id: "support", label: "Helpdesk Agent Inbox", icon: "LifeBuoy" },
     ],
@@ -469,7 +482,7 @@ export const CLIENT_NAV_SECTIONS = [
       { id: "bulk", label: "+ Bulk CSV Booking", icon: "Boxes" },
       { id: "area", label: "Area", icon: "ClipboardList" },
       { id: "reasons", label: "Reasons List", icon: "FileText" },
-      { id: "pickup-sheet", label: "Arrival Sheet", icon: "ClipboardList" },
+      { id: "pickup-sheet", label: "Pickup Sheet", icon: "ClipboardList" },
       { id: "track", label: "Parcel Status Tracking", icon: "PackageSearch" },
       { id: "pickups", label: "Request Warehouse Pickup", icon: "Truck" },
     ],
@@ -502,14 +515,15 @@ export const PAGE_TITLES = {
   reasons: ["Reasons List", "Select reasons list to change — Delivery exception reasons"],
   track: ["Track Shipment", "Live tracking & timeline"],
   pickups: ["Pickup Requests", "Driver pickup dispatches"],
-  "pickup-sheet": ["Arrival Sheet", "Scan parcels and confirm arrival at station"],
   customers: ["Shippers & Merchants", "Manage shipper accounts & credentials"],
   cod: ["COD Management", "Cash-on-delivery collections and settlements"],
   invoices: ["Invoices", "Billing history and payment records"],
   reports: ["Reports Suite", "Export operational & load sheet PDFs"],
+  "activity-logs": ["User Activity Log", "Audit trail of portal actions"],
   "pickup-sheet": ["Pickup Sheet", "Scan parcels and confirm courier pickup"],
   "third-party-riders": ["Third-Party Riders", "Manage contracted delivery riders"],
   "delivery-sheets": ["Delivery Sheets", "Assign parcels and reconcile delivery runs"],
+  "return-sheets": ["Return Sheets", "Assign return parcels and reconcile return runs"],
   api: ["API & Store Integration", "Connect your storefront or ERP"],
   support: ["Support Desk", "Inquiries and issue resolution"],
   settings: ["Workspace Settings", "Branding, preferences and security"],

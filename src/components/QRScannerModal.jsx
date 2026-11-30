@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { X, RefreshCw } from "lucide-react";
 import Button from "./ui/Button";
 import { AppContext } from "../context/AppContext";
-import { ARRIVAL_WAITING_STATUSES } from "../lib/constants";
+import { ARRIVAL_SCANNABLE_STATUSES } from "../lib/constants";
+import { findShipmentByTrackingId } from "../lib/trackingBind";
 
 function getTrackingId(payload) {
   const value = String(payload || "").trim();
@@ -11,6 +12,8 @@ function getTrackingId(payload) {
 
   try {
     const url = new URL(value);
+    const queryId = url.searchParams.get("cn") || url.searchParams.get("trackingId") || url.searchParams.get("id");
+    if (queryId) return decodeURIComponent(queryId);
     return decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || "");
   } catch {
     return value;
@@ -51,7 +54,7 @@ export default function QRScannerModal({ isOpen, onClose, onScanComplete }) {
 
   const availableShipments = shipments.filter(
     (shipment) =>
-      ARRIVAL_WAITING_STATUSES.includes(shipment.status) &&
+      ARRIVAL_SCANNABLE_STATUSES.includes(shipment.status) &&
       shipment.arrivalStatus !== "Arrived at Destination Hub" &&
       !shipment.arrivedAt
   );
@@ -60,15 +63,13 @@ export default function QRScannerModal({ isOpen, onClose, onScanComplete }) {
     const trackingId = getTrackingId(payload);
     if (!trackingId) return;
 
-    const shipment = shipments.find(
-      (item) => String(item.id || "").toLowerCase() === trackingId.toLowerCase()
-    );
+    const shipment = findShipmentByTrackingId(shipments, trackingId);
     if (!shipment) {
       setFeedback({ type: "error", text: `Parcel ${trackingId} was not found.` });
       return;
     }
 
-    if (!ARRIVAL_WAITING_STATUSES.includes(shipment.status) || shipment.arrivalStatus === "Arrived at Destination Hub" || shipment.arrivedAt) {
+    if (!ARRIVAL_SCANNABLE_STATUSES.includes(shipment.status) || shipment.arrivalStatus === "Arrived at Destination Hub" || shipment.arrivedAt) {
       setFeedback({ type: "error", text: `Parcel ${trackingId} is not eligible for arrival.` });
       return;
     }

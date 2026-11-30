@@ -1,5 +1,6 @@
 ﻿import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Barcode,
@@ -10,6 +11,7 @@ import {
   History,
   Plus,
   Save,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -25,6 +27,7 @@ import {
   inputCls,
 } from "../lib/constants";
 import { generateDeliverySheetPDF, generateBarcodeSheet } from "../lib/pdfGenerator";
+import { findShipmentByTrackingId, shipmentMatchesTracking } from "../lib/trackingBind";
 import { DEFAULT_KARACHI_AREAS } from "./AreaPage";
 
 const EMPTY_FORM = () => ({
@@ -57,6 +60,8 @@ function getTrackingId(payload) {
 
   try {
     const url = new URL(value);
+    const queryId = url.searchParams.get("cn") || url.searchParams.get("trackingId") || url.searchParams.get("id");
+    if (queryId) return decodeURIComponent(queryId);
     return decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || "");
   } catch {
     return value;
@@ -113,6 +118,145 @@ function getTotals(form) {
     totalFuelCharges,
     balance: deliveredCOD - totalReceivedAmount - totalFuelCharges,
   };
+}
+
+function ParcelStatusSelect({ value, disabled = false, onSelect, ariaLabel }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [coords, setCoords] = useState(null);
+  const containerRef = useRef(null);
+  const panelRef = useRef(null);
+  const normalizedQuery = query.trim().toLowerCase();
+  const options = DELIVERY_SHEET_OUTCOME_STATUSES.filter(
+    (status) => !normalizedQuery || status.toLowerCase().includes(normalizedQuery)
+  );
+
+  const openPanel = () => {
+    if (disabled) return;
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = Math.min(256, window.innerWidth - 16);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const estimatedHeight = 244;
+    const top = rect.bottom + 6 + estimatedHeight > window.innerHeight
+      ? Math.max(8, rect.top - estimatedHeight - 6)
+      : rect.bottom + 6;
+    setCoords({ top, left, width });
+    setQuery("");
+    setOpen(true);
+  };
+
+  const togglePanel = () => {
+    if (open) {
+      setOpen(false);
+      setQuery("");
+      return;
+    }
+    openPanel();
+  };
+
+  const chooseStatus = (status) => {
+    onSelect?.(status);
+    setOpen(false);
+    setQuery("");
+  };
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleMouseDown = (event) => {
+      if (containerRef.current?.contains(event.target) || panelRef.current?.contains(event.target)) return;
+      setOpen(false);
+    };
+    const handleClose = () => setOpen(false);
+    const handleScroll = (event) => {
+      if (panelRef.current?.contains(event.target)) return;
+      setOpen(false);
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("resize", handleClose);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("resize", handleClose);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="min-w-48">
+      <div className={`flex h-8 items-center rounded-lg border bg-white ${disabled ? "border-slate-200 opacity-60" : "border-slate-200"}`}>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={togglePanel}
+          className="min-w-0 flex-1 truncate px-2 text-left text-xs text-slate-800 disabled:cursor-not-allowed"
+        >
+          {value}
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={togglePanel}
+          aria-label={ariaLabel ? `${ariaLabel} search` : "Search delivery status"}
+          className="flex h-8 w-8 shrink-0 items-center justify-center border-l border-slate-200 text-slate-500 hover:text-[#0A2342] disabled:cursor-not-allowed"
+        >
+          <Search size={13} />
+        </button>
+      </div>
+
+      {open && !disabled && coords && createPortal(
+        <div
+          ref={panelRef}
+          className="fixed z-[10000] rounded-xl border border-slate-200 bg-white p-2 shadow-xl"
+          style={{ top: coords.top, left: coords.left, width: coords.width }}
+        >
+          <div className="mb-2 flex items-center gap-2 rounded-lg border border-slate-200 px-2 py-1.5">
+            <Search size={13} className="shrink-0 text-slate-400" />
+            <input
+              autoFocus
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setOpen(false);
+                  setQuery("");
+                }
+                if (event.key === "Enter" && options.length === 1) {
+                  event.preventDefault();
+                  chooseStatus(options[0]);
+                }
+              }}
+              placeholder="Search status..."
+              aria-label={ariaLabel ? `${ariaLabel} search` : "Search delivery status"}
+              className="w-full bg-transparent text-xs outline-none placeholder:text-slate-400"
+            />
+          </div>
+          <div
+            className="max-h-56 overflow-y-auto overscroll-contain"
+            style={{ touchAction: "pan-y", WebkitOverflowScrolling: "touch" }}
+            onScroll={(event) => event.stopPropagation()}
+          >
+            {options.length === 0 ? (
+              <p className="px-2 py-2 text-xs text-slate-500">No matching status.</p>
+            ) : (
+              options.map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => chooseStatus(status)}
+                  className={`block w-full rounded-lg px-2 py-2 text-left text-xs hover:bg-blue-50 ${status === value ? "font-semibold text-[#0A2342]" : "text-slate-700"}`}
+                >
+                  {status}
+                </button>
+              ))
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
+    </div>
+  );
 }
 
 export default function DeliverySheetsPage({ go, initialMode = "list" }) {
@@ -217,17 +361,15 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
   const filteredAvailableShipments = availableShipments.filter((shipment) => {
     const query = parcelSearch.trim().toLowerCase();
     return !query || [shipment.id, shipment.cust, shipment.city, shipment.sender]
-      .some((value) => String(value || "").toLowerCase().includes(query));
+      .some((value) => String(value || "").toLowerCase().includes(query)) ||
+      shipmentMatchesTracking(shipment, parcelSearch);
   });
-  const exactShipmentMatch = shipments.find(
-    (shipment) => String(shipment.id || "").toLowerCase() === parcelSearch.trim().toLowerCase()
-  );
-  const exactAvailableMatch = filteredAvailableShipments.find(
-    (shipment) => String(shipment.id || "").toLowerCase() === parcelSearch.trim().toLowerCase()
-  );
+  const exactShipmentMatch = findShipmentByTrackingId(shipments, parcelSearch);
+  const exactAvailableMatch = findShipmentByTrackingId(filteredAvailableShipments, parcelSearch);
   const parcelIdMatches = parcelSearch.trim()
     ? filteredAvailableShipments.filter((shipment) =>
-        String(shipment.id || "").toLowerCase().includes(parcelSearch.trim().toLowerCase())
+        String(shipment.id || "").toLowerCase().includes(parcelSearch.trim().toLowerCase()) ||
+        shipmentMatchesTracking(shipment, parcelSearch)
       )
     : [];
   const parcelCandidateId = parcelToAdd || exactAvailableMatch?.id ||
@@ -490,11 +632,12 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
   const addParcel = () => {
     const requestedId = parcelSearch.trim();
     const lower = requestedId.toLowerCase();
-    const exactMatch = requestedId
-      ? shipments.find((item) => String(item.id || "").toLowerCase() === lower)
-      : null;
+    const exactMatch = requestedId ? findShipmentByTrackingId(shipments, requestedId) : null;
     const idMatches = requestedId
-      ? filteredAvailableShipments.filter((item) => String(item.id || "").toLowerCase().includes(lower))
+      ? filteredAvailableShipments.filter((item) =>
+          String(item.id || "").toLowerCase().includes(lower) ||
+          shipmentMatchesTracking(item, requestedId)
+        )
       : [];
     const shipment =
       exactMatch ||
@@ -511,16 +654,14 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
     const trackingId = getTrackingId(payload);
     if (!trackingId) return;
 
-    const shipment = shipments.find(
-      (item) => String(item.id || "").toLowerCase() === trackingId.toLowerCase()
-    );
+    const shipment = findShipmentByTrackingId(shipments, trackingId);
     if (!shipment) {
       setParcelSearch(trackingId);
       setFormError(`Parcel ${trackingId} was not found.`);
       return;
     }
 
-    if (addShipmentToSheet(shipment)) setScannerOpen(false);
+    addShipmentToSheet(shipment);
   };
   scannerHandlerRef.current = addScannedParcel;
 
@@ -786,7 +927,7 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
                     value={parcelSearch}
                     onChange={(event) => setParcelSearch(event.target.value)}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") {
+                      if (event.key === "Enter" || event.keyCode === 13 || event.which === 13) {
                         event.preventDefault();
                         addParcel();
                       }
@@ -796,6 +937,14 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
                   />
                   <button type="button" onClick={() => setScannerOpen((open) => !open)} title={scannerOpen ? "Stop QR scanner" : "Scan CN QR"} className="h-8 w-8 shrink-0 border border-slate-300 bg-white text-slate-700">
                     <Camera size={14} className="mx-auto" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addParcel}
+                    disabled={!parcelSearch.trim()}
+                    className="h-8 shrink-0 border border-slate-300 bg-[#0A2342] px-2 text-[11px] font-semibold text-white disabled:opacity-50"
+                  >
+                    Add
                   </button>
                 </span>
               </label>
@@ -1063,7 +1212,7 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
                   value={parcelSearch}
                   onChange={(event) => setParcelSearch(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") {
+                    if (event.key === "Enter" || event.keyCode === 13 || event.which === 13) {
                       event.preventDefault();
                       addParcel();
                     }
@@ -1133,24 +1282,18 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
                   {form.parcels.map((parcel) => (
                     <tr key={parcel.shipmentId} className="border-b border-slate-100 align-top">
                       <td className="py-3 pr-3">
-                        <select
+                        <ParcelStatusSelect
                           value={parcel.status}
-                          onChange={(event) => {
-                            const nextStatus = event.target.value;
+                          disabled={sheetLocked}
+                          ariaLabel={`Delivery status for ${parcel.trackingId}`}
+                          onSelect={(nextStatus) => {
                             updateParcel(parcel.shipmentId, { status: nextStatus });
                             if (editingDocId && !sheetLocked) {
                               updateSheetParcelStatus(editingDocId, parcel.shipmentId, nextStatus)
                                 .catch((err) => setFormError(err.message || "Could not update parcel status."));
                             }
                           }}
-                          disabled={sheetLocked}
-                          className="min-w-48 rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs"
-                          aria-label={`Delivery status for ${parcel.trackingId}`}
-                        >
-                          {DELIVERY_SHEET_OUTCOME_STATUSES.map((status) => (
-                            <option key={status} value={status}>{status}</option>
-                          ))}
-                        </select>
+                        />
                       </td>
                       <td className="py-3 pr-3">
                         <select
