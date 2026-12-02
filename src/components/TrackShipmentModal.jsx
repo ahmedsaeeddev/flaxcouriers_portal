@@ -100,7 +100,7 @@ export default function TrackShipmentModal({ isOpen, onClose, shipment, allShipm
         },
       ];
 
-  const latestEvent = timelineEvents[timelineEvents.length - 1] || {
+  const latestEvent = timelineEvents[0] || {
     t: activeShipment.status || "Order",
     d: activeShipment.date || "Nov. 8, 2026, 5:26 p.m.",
   };

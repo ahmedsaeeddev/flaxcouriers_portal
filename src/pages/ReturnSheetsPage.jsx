@@ -1,5 +1,5 @@
-import React, { useContext, useMemo, useState } from "react";
-import { Camera, Eye, FileText, Plus, Search, Trash2, X } from "lucide-react";
+import React, { useContext, useEffect, useMemo, useState, useRef } from "react";
+import { Camera, Eye, FileText, Plus, Search, Trash2, X, ChevronDown } from "lucide-react";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import TableShell from "../components/ui/TableShell";
@@ -8,9 +8,11 @@ import { AppContext } from "../context/AppContext";
 import {
   RETURN_SHEET_ASSIGNABLE_STATUSES,
   RETURN_SHEET_OUTCOME_STATUSES,
+  BRAND_LOGO_URL,
 } from "../lib/constants";
 import { generateReturnSheetPDF } from "../lib/pdfGenerator";
 import { findShipmentByTrackingId, shipmentMatchesTracking } from "../lib/trackingBind";
+import { DEFAULT_KARACHI_AREAS } from "./AreaPage";
 
 const EMPTY_FORM = () => ({
   riderId: "",
@@ -82,9 +84,19 @@ export default function ReturnSheetsPage() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [riderDropdownOpen, setRiderDropdownOpen] = useState(false);
+  const [riderSearch, setRiderSearch] = useState("");
+  const [printAfterSave, setPrintAfterSave] = useState("Yes");
+  const videoRef = useRef(null);
+  const [areaDropdownOpen, setAreaDropdownOpen] = useState(false);
+  const [areaSearch, setAreaSearch] = useState("");
+  const lastScanRef = useRef("");
+  const lastScanTimeoutRef = useRef(null);
+  const scannerHandlerRef = useRef(null);
 
   const activeRiders = thirdPartyRiders.filter((rider) => rider.active !== false);
   const selectedSheet = returnSheets.find((sheet) => sheet._docId === editingDocId);
+  const logoUrl = settings.logoUrl || BRAND_LOGO_URL;
   const currentParcelIds = useMemo(() => new Set(form.parcels.map((parcel) => parcel.shipmentId)), [form.parcels]);
 
   const assignedToOtherOpenSheets = useMemo(() => new Set([
@@ -120,7 +132,106 @@ export default function ReturnSheetsPage() {
     ...returnSheets.map((sheet) => sheet.origin),
     ...(Array.isArray(settings?.cities) ? settings.cities : []),
     form.origin,
-  ].filter(Boolean))].sort((a, b) => a.localeCompare(b)), [shipments, customers, thirdPartyRiders, returnSheets, settings?.cities, form.origin]);
+  ].map((c) => String(c || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [shipments, customers, thirdPartyRiders, returnSheets, settings?.cities, form.origin]);
+
+  const allAreas = useMemo(() => [...new Set(
+    [...DEFAULT_KARACHI_AREAS, ...returnSheets.map((s) => s.area), form.area]
+      .map((a) => String(a || "").trim())
+      .filter(Boolean)
+  )].sort((a, b) => a.localeCompare(b)), [returnSheets, form.area]);
+
+  const filteredRiders = useMemo(() => {
+    const q = riderSearch.trim().toLowerCase();
+    return activeRiders.filter((rider) =>
+      !q || [rider.name, rider.riderCode, rider.phone].some((v) => String(v || "").toLowerCase().includes(q))
+    );
+  }, [activeRiders, riderSearch]);
+
+  const filteredAreas = useMemo(() => {
+    const q = areaSearch.trim().toLowerCase();
+    return allAreas.filter((area) => !q || area.toLowerCase().includes(q));
+  }, [allAreas, areaSearch]);
+
+  const selectArea = (area) => {
+    updateFormField("area", area);
+    setAreaDropdownOpen(false);
+    setAreaSearch(area);
+  };
+
+  const commitAreaText = () => {
+    const query = areaSearch.trim();
+    if (!query) return;
+    const lower = query.toLowerCase();
+    const match =
+      allAreas.find((area) => area.toLowerCase() === lower) ||
+      allAreas.find((area) => area.toLowerCase().startsWith(lower)) ||
+      filteredAreas[0];
+    if (match) {
+      selectArea(match);
+    } else {
+      updateFormField("area", query);
+      setAreaDropdownOpen(false);
+      setAreaSearch(query);
+    }
+  };
+
+  const renderAreaCombobox = ({ inputClassName, toggleClassName, panelClassName }) => (
+    <div className="relative">
+      <div className="flex">
+        <input
+          required
+          value={areaSearch}
+          onFocus={(event) => {
+            setAreaSearch(form.area);
+            setAreaDropdownOpen(true);
+            event.target.select();
+          }}
+          onClick={() => setAreaDropdownOpen(true)}
+          onChange={(event) => {
+            setAreaSearch(event.target.value);
+            setAreaDropdownOpen(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setAreaDropdownOpen(false);
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitAreaText();
+            }
+          }}
+          placeholder="Type or select area"
+          className={inputClassName}
+        />
+        <button
+          type="button"
+          onClick={() => setAreaDropdownOpen((open) => !open)}
+          aria-label="Toggle area list"
+          className={toggleClassName}
+        >
+          <ChevronDown size={14} className="mx-auto" />
+        </button>
+      </div>
+      {areaDropdownOpen && (
+        <div className={panelClassName}>
+          <div role="listbox" aria-label="Available areas" className="max-h-40 overflow-y-auto">
+            {filteredAreas.length === 0 ? (
+              <p className="px-2 py-2 text-xs text-slate-500">No areas found.</p>
+            ) : filteredAreas.map((area) => (
+              <button
+                key={area}
+                type="button"
+                role="option"
+                aria-selected={form.area === area}
+                onClick={() => selectArea(area)}
+                className="block w-full px-2 py-2 text-left text-xs hover:bg-blue-50"
+              >
+                {area}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   const filteredSheets = useMemo(() => returnSheets.filter((sheet) => {
     const query = searchValue.trim().toLowerCase();
@@ -223,9 +334,55 @@ export default function ReturnSheetsPage() {
     addShipmentToSheet(shipment);
   };
 
-  const addScannedParcel = (shipment) => {
-    addShipmentToSheet(shipment);
+  const addScannedParcel = (payload) => {
+    const shipment = findShipmentByTrackingId(availableShipments, payload);
+    if (shipment) {
+      addShipmentToSheet(shipment);
+    }
   };
+  scannerHandlerRef.current = addScannedParcel;
+
+  useEffect(() => {
+    if (!scannerOpen) return undefined;
+
+    let controls;
+    let cancelled = false;
+    const startScanner = async () => {
+      try {
+        const { BrowserQRCodeReader } = await import("@zxing/browser");
+        if (cancelled) return;
+
+        const reader = new BrowserQRCodeReader();
+        controls = await reader.decodeFromVideoDevice(undefined, videoRef.current, (result) => {
+          if (!result) return;
+          const payload = result.getText();
+          if (lastScanRef.current === payload) return;
+
+          lastScanRef.current = payload;
+          window.clearTimeout(lastScanTimeoutRef.current);
+          lastScanTimeoutRef.current = window.setTimeout(() => {
+            lastScanRef.current = "";
+          }, 1500);
+          scannerHandlerRef.current?.(payload);
+        });
+        if (cancelled) controls.stop();
+      } catch (error) {
+        if (cancelled) return;
+        setScannerOpen(false);
+        setFormError(`Could not start the camera: ${error.message || "Check camera permission and try again."}`);
+      }
+    };
+
+    startScanner();
+    return () => {
+      cancelled = true;
+      controls?.stop();
+    };
+  }, [scannerOpen, availableShipments]);
+
+  useEffect(() => () => {
+    window.clearTimeout(lastScanTimeoutRef.current);
+  }, []);
 
   const updateParcel = (shipmentId, updates) => {
     setForm((current) => ({
@@ -309,6 +466,43 @@ export default function ReturnSheetsPage() {
     generateReturnSheetPDF(sheet, settings);
   };
 
+  const saveNewSheet = async (event) => {
+    event.preventDefault();
+    setFormError("");
+    if (!form.riderId) {
+      setFormError("Select an active rider for this return sheet.");
+      return;
+    }
+    if (form.parcels.length === 0) {
+      setFormError("Add at least one parcel to the return sheet.");
+      return;
+    }
+    if (!form.origin.trim() || !form.area.trim()) {
+      setFormError("Select the return origin and area.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const selectedRider = activeRiders.find((item) => item._docId === form.riderId);
+      const payload = {
+        ...form,
+        id: draftSheetNumber,
+        riderName: selectedRider?.name || "",
+        riderPhone: selectedRider?.phone || "",
+        parcels: form.parcels,
+      };
+      const savedSheet = await createReturnSheet(payload);
+      setEditingDocId(savedSheet._docId);
+      if (printAfterSave === "Yes") {
+        handlePrint(savedSheet);
+      }
+    } catch (error) {
+      setFormError(error.message || "Could not save this return sheet.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="space-y-5 p-5 lg:p-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -386,137 +580,220 @@ export default function ReturnSheetsPage() {
       />
 
       {editorOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[calc(100vh-32px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between bg-[#0A2342] px-5 py-3.5 text-white">
-              <h3 className="text-sm font-bold">{editingDocId ? `Edit ${selectedSheet?.id || draftSheetNumber}` : `New ${draftSheetNumber}`}</h3>
-              <button type="button" onClick={closeEditor} className="text-white/60 hover:text-white"><X size={18} /></button>
-            </div>
+        <div className="min-h-screen bg-[#ddd] px-3 py-6 sm:px-5">
+          <h1 className="mb-5 text-center text-xl font-bold text-black">New Return Sheet</h1>
+          <form onSubmit={saveNewSheet} className="mx-auto max-w-[1200px]">
+            <div className="bg-white p-3 sm:p-4">
+              <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="flex h-9 w-9 items-center justify-center rounded bg-white p-0.5">
+                    <img src={logoUrl} alt="Flax Couriers" className="h-full w-full object-contain" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold leading-tight text-[#0A2342]">FLAX COURIERS</p>
+                    <p className="text-[9px] text-slate-500">Courier &amp; Logistics</p>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <p className="text-lg font-bold text-red-600">RS Number #{selectedSheet?.id || draftSheetNumber}</p>
+                  <p className="text-[10px] font-semibold text-slate-700">Date: {form.date}</p>
+                </div>
+              </header>
 
-            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs text-slate-800">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                <label className="block">
-                  <span className="mb-1 block font-semibold text-slate-600">Rider</span>
-                  <select value={form.riderId} onChange={(event) => updateFormField("riderId", event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]">
-                    <option value="">Select rider</option>
-                    {activeRiders.map((rider) => <option key={rider._docId} value={rider._docId}>{getRiderLabel(rider)}</option>)}
+              <div className="grid gap-2 bg-[#f3f3f3] p-2 sm:grid-cols-2 lg:grid-cols-6">
+                <label className="min-w-0 text-[11px] text-slate-800">
+                  <span className="mb-1 block">Rider:</span>
+                  <div className="relative">
+                    <div className="flex">
+                      <input
+                        required
+                        readOnly
+                        value={activeRiders.find((r) => r._docId === form.riderId) ? getRiderLabel(activeRiders.find((r) => r._docId === form.riderId)) : ""}
+                        onClick={() => setRiderDropdownOpen(true)}
+                        placeholder="----------"
+                        aria-haspopup="listbox"
+                        aria-expanded={riderDropdownOpen}
+                        className="h-8 w-full min-w-0 cursor-pointer border border-slate-300 bg-white px-2 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRiderDropdownOpen((open) => !open)}
+                        aria-label="Toggle rider list"
+                        className="h-8 w-8 shrink-0 border border-l-0 border-slate-300 bg-white text-slate-700"
+                      >
+                        <ChevronDown size={14} className="mx-auto" />
+                      </button>
+                    </div>
+                    {riderDropdownOpen && (
+                      <div className="absolute left-0 top-full z-30 mt-1 w-full min-w-[220px] border border-slate-300 bg-white p-2 shadow-lg">
+                        <input
+                          autoFocus
+                          value={riderSearch}
+                          onChange={(event) => setRiderSearch(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") setRiderDropdownOpen(false);
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              if (filteredRiders[0]) selectRider(filteredRiders[0]);
+                            }
+                          }}
+                          placeholder="Search rider"
+                          aria-label="Search rider options"
+                          className="mb-2 h-8 w-full border border-slate-300 px-2 text-xs"
+                        />
+                        <div role="listbox" aria-label="Available riders" className="max-h-40 overflow-y-auto">
+                          {filteredRiders.length === 0 ? (
+                            <p className="px-2 py-2 text-xs text-slate-500">No riders found.</p>
+                          ) : filteredRiders.map((item) => (
+                            <button
+                              key={item._docId}
+                              type="button"
+                              role="option"
+                              aria-selected={form.riderId === item._docId}
+                              onClick={() => selectRider(item)}
+                              className="block w-full px-2 py-2 text-left text-xs hover:bg-blue-50"
+                            >
+                              {getRiderLabel(item)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </label>
+                <label className="min-w-0 text-[11px] text-slate-800">
+                  <span className="mb-1 block">Return Confirm?</span>
+                  <select value={form.status} onChange={(event) => updateFormField("status", event.target.value)} className="h-8 w-full min-w-0 border border-slate-300 bg-white px-2 text-xs">
+                    <option value="Open">No</option>
+                    <option value="Close">Yes</option>
                   </select>
                 </label>
-                <label className="block">
-                  <span className="mb-1 block font-semibold text-slate-600">Branch</span>
-                  <input value={form.branch} onChange={(event) => updateFormField("branch", event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]" />
-                </label>
-                <label className="block">
-                  <span className="mb-1 block font-semibold text-slate-600">Origin</span>
-                  <select value={form.origin} onChange={(event) => updateFormField("origin", event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]">
+                <label className="min-w-0 text-[11px] text-slate-800">
+                  <span className="mb-1 block">Origin:</span>
+                  <select required value={form.origin} onChange={(event) => updateFormField("origin", event.target.value)} className="h-8 w-full min-w-0 border border-slate-300 bg-white px-2 text-xs">
                     <option value="">Select city</option>
                     {cityOptions.map((city) => <option key={city} value={city}>{city}</option>)}
                   </select>
                 </label>
-                <label className="block">
-                  <span className="mb-1 block font-semibold text-slate-600">Area</span>
-                  <input value={form.area} onChange={(event) => updateFormField("area", event.target.value)} placeholder="Return area" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]" />
+                <label className="min-w-0 text-[11px] text-slate-800">
+                  <span className="mb-1 block">Area:</span>
+                  {renderAreaCombobox({
+                    inputClassName: "h-8 w-full min-w-0 border border-slate-300 bg-white px-2 text-xs",
+                    toggleClassName: "h-8 w-8 shrink-0 border border-l-0 border-slate-300 bg-white text-slate-700",
+                    panelClassName: "absolute left-0 top-full z-30 mt-1 w-full min-w-[200px] border border-slate-300 bg-white p-2 shadow-lg",
+                  })}
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block">
-                    <span className="mb-1 block font-semibold text-slate-600">Date</span>
-                    <input type="date" value={form.date} onChange={(event) => updateFormField("date", event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]" />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block font-semibold text-slate-600">Time</span>
-                    <input type="time" value={form.time} onChange={(event) => updateFormField("time", event.target.value)} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#F4C430]" />
-                  </label>
-                </div>
+                <label className="min-w-0 text-[11px] text-slate-800">
+                  <span className="mb-1 block">Sheet Date:</span>
+                  <input required type="date" value={form.date} onChange={(event) => updateFormField("date", event.target.value)} className="h-8 w-full min-w-0 border border-slate-300 bg-white px-2 text-xs" />
+                </label>
+                <label className="min-w-0 text-[11px] text-slate-800">
+                  <span className="mb-1 block">CN Number:</span>
+                  <span className="flex min-w-0 gap-1">
+                    <input
+                      value={parcelSearch}
+                      onChange={(event) => setParcelSearch(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.keyCode === 13 || event.which === 13) {
+                          event.preventDefault();
+                          addParcel();
+                        }
+                      }}
+                      placeholder="Enter Parcel CN"
+                      className="h-8 min-w-0 flex-1 border border-slate-300 bg-white px-2 text-xs"
+                    />
+                    <button type="button" onClick={() => setScannerOpen((open) => !open)} title={scannerOpen ? "Stop QR scanner" : "Scan CN QR"} className="h-8 w-8 shrink-0 border border-slate-300 bg-white text-slate-700">
+                      <Camera size={14} className="mx-auto" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={addParcel}
+                      disabled={!parcelSearch.trim()}
+                      className="h-8 shrink-0 border border-slate-300 bg-[#0A2342] px-2 text-[11px] font-semibold text-white disabled:opacity-50"
+                    >
+                      Add
+                    </button>
+                  </span>
+                </label>
+                <label className="min-w-0 text-[11px] text-slate-800">
+                  <span className="mb-1 block">Print:</span>
+                  <select value={printAfterSave} onChange={(event) => setPrintAfterSave(event.target.value)} className="h-8 w-full min-w-0 border border-slate-300 bg-white px-2 text-xs">
+                    <option>Yes</option>
+                    <option>No</option>
+                  </select>
+                </label>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <p className="font-bold text-slate-700">Add return parcels ({eligibleShipments.length} eligible)</p>
-                  <Button type="button" variant="outline" onClick={() => setScannerOpen(true)} className="px-3 py-2 text-xs">
-                    <Camera size={14} /> Scan CN
-                  </Button>
+              {scannerOpen && (
+                <div className="mt-2 max-w-md border border-slate-300 bg-slate-50 p-2">
+                  <video ref={videoRef} className="aspect-video w-full bg-slate-900 object-cover" muted />
+                  <p className="mt-1 text-[11px] text-slate-500">Scan a parcel QR code to add its CN number to this return sheet.</p>
                 </div>
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input value={parcelSearch} onChange={(event) => setParcelSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addParcel(); } }} placeholder="Enter CN / tracking ID and press Add" className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs outline-none focus:border-[#F4C430]" />
-                  </div>
-                  <Button type="button" variant="outline" onClick={addParcel} disabled={!parcelSearch.trim()}>Add</Button>
+              )}
+              {formError && <p role="alert" className="mt-2 text-xs text-red-700">{formError}</p>}
+
+              <div className="mt-3 overflow-x-auto">
+                <p className="mb-1 text-xs font-semibold text-black">Parcel List</p>
+                <table className="w-full min-w-[900px] border-collapse text-left text-[11px]">
+                  <thead className="bg-black text-white">
+                    <tr>
+                      {["CN", "Total Weight", "Shipper Details", "Return Charges", "Net Total", "Shipment Date", "Return Confirm", "Delete"].map((heading) => (
+                        <th key={heading} className="border-r border-white/30 px-2 py-1.5 last:border-0">{heading}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {form.parcels.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="h-[66px] rounded border border-dashed border-slate-300 bg-[#f5f5f5] text-center text-base font-semibold text-slate-400">
+                          Parcel List is Empty Please Filter
+                        </td>
+                      </tr>
+                    ) : form.parcels.map((parcel) => (
+                      <tr key={parcel.shipmentId} className="border-b border-slate-200">
+                        <td className="px-2 py-2 font-semibold text-[#0A2342]">{parcel.trackingId}</td>
+                        <td className="px-2 py-2">{(Number(parcel.weight) || 0) * (Number(parcel.pieces) || 1)} kg</td>
+                        <td className="px-2 py-2">
+                          <p>{parcel.shipper || "—"}</p>
+                          <p className="text-[10px] text-slate-500">{parcel.shipperPhone || ""}</p>
+                        </td>
+                        <td className="px-2 py-2">{money(parcel.deliveryCharges)}</td>
+                        <td className="px-2 py-2 font-medium">{money((Number(parcel.codAmount) || 0) + (Number(parcel.deliveryCharges) || 0))}</td>
+                        <td className="px-2 py-2">{parcel.shipmentDate || "—"}</td>
+                        <td className="px-2 py-2">
+                          <select value={parcel.status} onChange={(event) => updateParcel(parcel.shipmentId, { status: event.target.value })} className="w-28 border border-slate-300 px-1.5 py-1 text-xs">
+                            {RETURN_SHEET_OUTCOME_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+                          </select>
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <button type="button" onClick={() => removeParcel(parcel.shipmentId)} aria-label={`Delete ${parcel.trackingId}`} className="text-red-600 hover:text-red-800">
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="ml-auto mt-3 w-full max-w-[303px] border border-slate-300 bg-[#e8e8e8] text-sm">
+                <div className="grid grid-cols-[1fr_1fr] border-b border-slate-300">
+                  <span className="border-r border-slate-300 px-2 py-2">Total Parcel</span>
+                  <span className="px-2 py-2 font-semibold">{form.parcels.length}</span>
                 </div>
-                <div className="mt-3 max-h-48 space-y-1 overflow-y-auto">
-                  {filteredAvailableShipments.length === 0 ? (
-                    <p className="py-4 text-center text-slate-400">No eligible return parcels found.</p>
-                  ) : filteredAvailableShipments.slice(0, 30).map((shipment) => (
-                    <div key={shipment.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 bg-white px-3 py-2">
-                      <div className="min-w-0">
-                        <p className="truncate font-mono text-xs font-bold text-[#0A2342]">{shipment.id}</p>
-                        <p className="truncate text-[11px] text-slate-500">{shipment.cust || "Consignee"} · {shipment.status} · {shipment.city || ""}</p>
-                      </div>
-                      <Button type="button" variant="outline" onClick={() => addShipmentToSheet(shipment)} className="shrink-0 px-3 py-1.5 text-xs">Add</Button>
-                    </div>
-                  ))}
+                <div className="grid grid-cols-[1fr_1fr]">
+                  <span className="border-r border-slate-300 px-2 py-2">Net Total</span>
+                  <span className="px-2 py-2 font-semibold">{money(form.parcels.reduce((sum, p) => sum + (Number(p.codAmount) || 0) + (Number(p.deliveryCharges) || 0), 0))}</span>
                 </div>
               </div>
-
-              {formError && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{formError}</p>}
-
-              <div className="overflow-hidden rounded-xl border border-slate-200">
-                <div className="border-b border-slate-100 bg-slate-50 px-3 py-2 font-bold text-slate-700">Return parcels ({form.parcels.length})</div>
-                <div className="max-h-72 overflow-y-auto">
-                  {form.parcels.length === 0 ? (
-                    <p className="p-6 text-center text-slate-400">Add parcels manually or scan QR codes to build the return sheet.</p>
-                  ) : (
-                    <table className="w-full text-left text-xs">
-                      <thead className="sticky top-0 bg-white text-[10px] uppercase tracking-wide text-slate-400">
-                        <tr className="border-b border-slate-100">
-                          <th className="px-3 py-2">CN</th>
-                          <th className="px-3 py-2">Consignee</th>
-                          <th className="px-3 py-2">Return address</th>
-                          <th className="px-3 py-2">Reason</th>
-                          <th className="px-3 py-2">Status</th>
-                          <th className="px-3 py-2 text-right">Remove</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {form.parcels.map((parcel) => (
-                          <tr key={parcel.shipmentId} className="hover:bg-slate-50">
-                            <td className="px-3 py-2 font-mono font-bold text-[#0A2342]">{parcel.trackingId || parcel.shipmentId}</td>
-                            <td className="px-3 py-2 text-slate-600">{parcel.cust || "—"}<div className="text-[10px] text-slate-400">{parcel.city || ""}</div></td>
-                            <td className="max-w-44 px-3 py-2 text-slate-600"><span className="line-clamp-2">{parcel.senderAddress || parcel.shipper || "—"}</span></td>
-                            <td className="px-3 py-2"><input value={parcel.reason || ""} onChange={(event) => updateParcel(parcel.shipmentId, { reason: event.target.value })} className="w-28 rounded-lg border border-slate-200 px-2 py-1 text-xs outline-none focus:border-[#F4C430]" /></td>
-                            <td className="px-3 py-2">
-                              <select value={parcel.status} onChange={(event) => updateParcel(parcel.shipmentId, { status: event.target.value })} className="rounded-lg border border-slate-200 px-2 py-1 text-xs outline-none focus:border-[#F4C430]">
-                                {RETURN_SHEET_OUTCOME_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
-                              </select>
-                            </td>
-                            <td className="px-3 py-2 text-right">
-                              <button type="button" onClick={() => removeParcel(parcel.shipmentId)} className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label={`Remove ${parcel.shipmentId}`}>
-                                <Trash2 size={14} />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
+              <div className="mt-4 flex justify-end gap-2">
+                <button type="button" onClick={closeEditor} disabled={submitting} className="border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+                <button type="button" onClick={() => handlePrint()} disabled={form.parcels.length === 0} className="border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Print</button>
+                <button type="submit" disabled={submitting || form.parcels.length === 0} className="border border-slate-300 bg-[#0A2342] px-4 py-2 text-sm font-semibold text-white hover:bg-[#123566] disabled:opacity-50">
+                  {submitting ? "Saving..." : "Save"}
+                </button>
               </div>
             </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
-              <span className="text-xs font-bold text-slate-500">{form.parcels.length} parcel{form.parcels.length === 1 ? "" : "s"} on sheet</span>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="ghost" onClick={closeEditor} disabled={submitting}>Cancel</Button>
-                <Button variant="outline" onClick={() => handlePrint()} disabled={form.parcels.length === 0}><FileText size={15} /> Print</Button>
-                {editingDocId && form.status === "Open" && (
-                  <Button variant="outline" onClick={async () => { const saved = await handleSave("stay"); if (saved) { try { await updateReturnSheet(editingDocId, { ...form, status: "Close" }); } catch (error) { setFormError(error.message || "Could not close sheet."); } } }} disabled={submitting || form.parcels.length === 0}>Close Sheet</Button>
-                )}
-                <Button onClick={() => handleSave("stay")} disabled={submitting || form.parcels.length === 0} className="!bg-[#10b981] hover:!bg-[#059669] !text-white">
-                  {submitting ? "Saving..." : editingDocId ? "Save Sheet" : "Create Sheet"}
-                </Button>
-              </div>
-            </div>
-          </div>
+          </form>
         </div>
       )}
 

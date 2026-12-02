@@ -1,7 +1,7 @@
-import React, { useContext } from "react";
+import React, { useContext, useState } from "react";
 import {
   Package, CheckCircle2, Truck, Clock, RotateCcw, Wallet, TrendingUp, TrendingDown,
-  ChevronRight, PackagePlus, Boxes, BarChart3, AlertTriangle, ShieldCheck, ShoppingBag, Plus
+  ChevronRight, PackagePlus, Boxes, BarChart3, AlertTriangle, ShieldCheck, ShoppingBag, Plus, CheckSquare
 } from "lucide-react";
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -10,6 +10,7 @@ import {
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Badge, { StatusPill } from "../components/ui/Badge";
+import BulkStatusUpdateModal from "../components/BulkStatusUpdateModal";
 import { AppContext } from "../context/AppContext";
 import { useLanguage } from "../context/LanguageContext";
 import {
@@ -20,8 +21,10 @@ import {
 import { generateLoadSheet, generateAWB } from "../lib/pdfGenerator";
 
 export default function Dashboard({ go }) {
-  const { shipments, userShipments, stats, chartData, settings, firestoreError, userRole } = useContext(AppContext);
+  const { shipments, userShipments, stats, chartData, settings, firestoreError, userRole, updateShipmentsStatus } = useContext(AppContext);
   const { t } = useLanguage();
+  const [showBulkStatusModal, setShowBulkStatusModal] = useState(false);
+  const [bulkStatusInitialIds, setBulkStatusInitialIds] = useState([]);
 
   const NAVY = settings.primaryColor || "#0A2342";
   const YELLOW = settings.accentColor || "#F4C430";
@@ -32,7 +35,13 @@ export default function Dashboard({ go }) {
   const clientInTransit = clientShipments.filter(
     (s) => ACTIVE_SHIPMENT_STATUSES.includes(s.status) && !RETURN_SHIPMENT_STATUSES.includes(s.status)
   ).length;
-  const clientPending = clientShipments.filter((s) => PICKUP_WAITING_STATUSES.includes(s.status)).length;
+  const handleBulkStatusSubmit = async (ids, status) => {
+    const result = await updateShipmentsStatus(ids, status);
+    if (result?.skipped?.length) {
+      alert(`Updated ${result.updated} parcel(s). Skipped ${result.skipped.length}: ${result.skipped.map((item) => `${item.id} (${item.reason})`).join(", ")}`);
+    }
+    return result;
+  };
 
   return (
     <div className="p-5 lg:p-8 space-y-6">
@@ -86,6 +95,9 @@ export default function Dashboard({ go }) {
               </Button>
               <Button variant="outline" onClick={() => go("pickups")} className="!bg-white/10 !ring-white/20 !text-white hover:!bg-white/20">
                 <Truck size={16} /> {t("Dispatch Driver")}
+              </Button>
+              <Button variant="outline" onClick={() => { setBulkStatusInitialIds([]); setShowBulkStatusModal(true); }} className="!bg-white/10 !ring-white/20 !text-white hover:!bg-white/20">
+                <CheckSquare size={16} /> {t("Bulk Status Update")}
               </Button>
             </>
           )}
@@ -279,6 +291,16 @@ export default function Dashboard({ go }) {
           </table>
         </div>
       </Card>
+
+      {userRole === "admin" && (
+        <BulkStatusUpdateModal
+          isOpen={showBulkStatusModal}
+          onClose={() => setShowBulkStatusModal(false)}
+          shipments={shipments}
+          initialShipmentIds={bulkStatusInitialIds}
+          onSubmit={handleBulkStatusSubmit}
+        />
+      )}
     </div>
   );
 }

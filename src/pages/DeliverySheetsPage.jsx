@@ -19,6 +19,7 @@ import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Field from "../components/ui/Field";
 import TableShell from "../components/ui/TableShell";
+import Toast from "../components/Toast";
 import { AppContext } from "../context/AppContext";
 import {
   BRAND_LOGO_URL,
@@ -126,6 +127,15 @@ function ParcelStatusSelect({ value, disabled = false, onSelect, ariaLabel }) {
   const [coords, setCoords] = useState(null);
   const containerRef = useRef(null);
   const panelRef = useRef(null);
+  const searchInputRef = useRef(null);
+
+  const isTouchDevice = () =>
+    typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
+
+  const isKeyboardLikelyOpen = () =>
+    typeof window !== "undefined" &&
+    window.visualViewport &&
+    window.visualViewport.height < window.innerHeight * 0.75;
   const normalizedQuery = query.trim().toLowerCase();
   const options = DELIVERY_SHEET_OUTCOME_STATUSES.filter(
     (status) => !normalizedQuery || status.toLowerCase().includes(normalizedQuery)
@@ -167,9 +177,12 @@ function ParcelStatusSelect({ value, disabled = false, onSelect, ariaLabel }) {
       if (containerRef.current?.contains(event.target) || panelRef.current?.contains(event.target)) return;
       setOpen(false);
     };
-    const handleClose = () => setOpen(false);
+    const handleClose = () => {
+      if (!isKeyboardLikelyOpen()) setOpen(false);
+    };
     const handleScroll = (event) => {
       if (panelRef.current?.contains(event.target)) return;
+      if (isKeyboardLikelyOpen()) return;
       setOpen(false);
     };
     document.addEventListener("mousedown", handleMouseDown);
@@ -180,6 +193,11 @@ function ParcelStatusSelect({ value, disabled = false, onSelect, ariaLabel }) {
       window.removeEventListener("resize", handleClose);
       window.removeEventListener("scroll", handleScroll, true);
     };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || isTouchDevice()) return;
+    searchInputRef.current?.focus();
   }, [open]);
 
   return (
@@ -213,7 +231,7 @@ function ParcelStatusSelect({ value, disabled = false, onSelect, ariaLabel }) {
           <div className="mb-2 flex items-center gap-2 rounded-lg border border-slate-200 px-2 py-1.5">
             <Search size={13} className="shrink-0 text-slate-400" />
             <input
-              autoFocus
+              ref={searchInputRef}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
@@ -297,6 +315,7 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [toast, setToast] = useState({ open: false, message: "", type: "success" });
   const routeInitializedRef = useRef("");
   const videoRef = useRef(null);
   const scannerHandlerRef = useRef(null);
@@ -330,7 +349,7 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
     ...deliverySheets.map((sheet) => sheet.origin),
     ...(Array.isArray(settings?.cities) ? settings.cities : []),
     form.origin,
-  ].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  ].map((c) => String(c || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   // Merge areas from: Firestore areas collection, localStorage AreaPage, settings, shipments, deliverySheets
   const localStorageAreas = (() => {
     try {
@@ -349,7 +368,7 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
     ...deliverySheets.map((sheet) => sheet.area),
     ...(Array.isArray(settings?.areas) ? settings.areas : []),
     form.area,
-  ].filter((a) => a && a.toLowerCase() !== "other"))].sort((a, b) => a.localeCompare(b));
+  ].map((a) => String(a || "").trim()).filter((a) => a && a.toLowerCase() !== "other"))].sort((a, b) => a.localeCompare(b));
   const filteredAreaOptions = areaOptions.filter((area) => {
     const q = areaSearch.trim().toLowerCase();
     return !q || area.toLowerCase().includes(q);
@@ -785,9 +804,18 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
     if (sheet.status === "Close") return;
     try {
       await updateDeliverySheet(sheet._docId, { ...sheet, status: "Close" });
+      showToast("Delivery sheet closed successfully.");
     } catch (error) {
-      alert(error.message || "Could not update the delivery sheet.");
+      showToast(error.message || "Could not update the delivery sheet.", "error");
     }
+  };
+
+  const closeToast = () => {
+    setToast((prev) => ({ ...prev, open: false }));
+  };
+
+  const showToast = (message, type = "success") => {
+    setToast({ open: true, message, type });
   };
 
   const isNewSheetPage = initialMode === "new" && !editingDocId;
@@ -807,14 +835,18 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
     const saveNewSheet = async (event) => {
       event.preventDefault();
       const savedSheet = await handleSave("list");
-      if (savedSheet && printAfterSave === "Yes") {
-        const selectedRider = activeRiders.find((item) => item._docId === form.riderId);
-        generateDeliverySheetPDF({
-          ...form,
-          ...getTotals(form),
-          id: savedSheet.id,
-          riderName: selectedRider?.name || "",
-        }, settings);
+      if (savedSheet) {
+        if (printAfterSave === "Yes") {
+          const selectedRider = activeRiders.find((item) => item._docId === form.riderId);
+          generateDeliverySheetPDF({
+            ...form,
+            ...getTotals(form),
+            id: savedSheet.id,
+            riderName: selectedRider?.name || "",
+          }, settings, { openPrintDialog: true });
+        }
+        // Navigate to preview page
+        navigate(`/delivery-sheets/preview/${savedSheet._docId}`);
       }
     };
 
@@ -994,9 +1026,7 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
                       <td className="px-2 py-2">{money(parcel.deliveryCharges)}</td>
                       <td className="px-2 py-2 font-medium">{money((Number(parcel.codAmount) || 0) + (Number(parcel.deliveryCharges) || 0))}</td>
                       <td className="px-2 py-2">{parcel.shipmentDate || "—"}</td>
-                      <td className="px-2 py-2">
-                        <input type="number" min="0" value={parcel.deliveryAttempt || 0} onChange={(event) => updateParcel(parcel.shipmentId, { deliveryAttempt: Number(event.target.value) || 0 })} aria-label={`Delivery attempt count for ${parcel.trackingId}`} className="w-16 border border-slate-300 px-1.5 py-1" />
-                      </td>
+                      <td className="px-2 py-2 font-medium text-center">{parcel.deliveryAttempt || 0}</td>
                       <td className="px-2 py-2 text-center">
                         <button type="button" onClick={() => removeParcel(parcel.shipmentId)} aria-label={`Delete ${parcel.trackingId}`} className="text-red-600 hover:text-red-800">
                           <Trash2 size={14} />
@@ -1550,5 +1580,45 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
         </tr>
       )}
     />
+  );
+
+  if (editorOpen && isNewSheetPage) {
+    return (
+      <>
+        <NewSheetForm />
+        <Toast
+          open={toast.open}
+          message={toast.message}
+          type={toast.type}
+          onClose={closeToast}
+        />
+      </>
+    );
+  }
+
+  if (editorOpen) {
+    return (
+      <>
+        <EditSheetForm />
+        <Toast
+          open={toast.open}
+          message={toast.message}
+          type={toast.type}
+          onClose={closeToast}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <SheetList />
+      <Toast
+        open={toast.open}
+        message={toast.message}
+        type={toast.type}
+        onClose={closeToast}
+      />
+    </>
   );
 }

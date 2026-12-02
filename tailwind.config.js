@@ -17,8 +17,8 @@ export default {
         },
       },
       fontFamily: {
-        display: ["Sora", "sans-serif"],
-        sans: ["Inter", "sans-serif"],
+        display: ["Mona Sans", "Sora", "sans-serif"],
+        sans: ["Mona Sans", "Inter", "sans-serif"],
       },
       keyframes: {
         floaty: {

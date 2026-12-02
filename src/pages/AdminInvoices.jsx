@@ -3,10 +3,13 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   Download,
   FileText,
   Search,
+  Send,
   Wallet,
+  XCircle,
 } from "lucide-react";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
@@ -20,6 +23,54 @@ const getShipperKey = (shipper) =>
   String(shipper._docId || shipper.accNum || shipper.email || shipper.name || "");
 
 const getShipperName = (shipper) => shipper.company || shipper.name || "Shipper";
+
+function getLocalDateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getShipmentDateKey(shipment) {
+  let date = Number.isFinite(shipment.createdAt) && shipment.createdAt > 0
+    ? new Date(shipment.createdAt)
+    : null;
+  if (!date || Number.isNaN(date.getTime())) {
+    const rawDate = String(shipment.date || "").trim();
+    const monthDay = /^([A-Za-z]{3})\s+(\d{1,2})$/.exec(rawDate);
+    if (monthDay) {
+      const month = new Date(`${monthDay[1]} 1, 2000`).getMonth();
+      date = new Date(new Date().getFullYear(), month, Number(monthDay[2]));
+    } else {
+      date = new Date(rawDate);
+    }
+  }
+  return date && !Number.isNaN(date.getTime()) ? getLocalDateKey(date) : null;
+}
+
+// Shippers are customers with an account (#accNum / role) — but older records
+// may lack those fields, so also include any customer that appears as a
+// shipment sender.
+function buildShipperList(customers, shipments) {
+  const senderNames = new Set(
+    (shipments || [])
+      .map((shipment) => String(shipment.sender || "").trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const list = (customers || []).filter((customer) => {
+    if (customer.role === "client" || customer.role === "shipper" || customer.accNum) return true;
+    return [customer.name, customer.company]
+      .map((name) => String(name || "").trim().toLowerCase())
+      .filter(Boolean)
+      .some((name) => senderNames.has(name));
+  });
+  return [...new Map(
+    list.map((shipper) => [
+      String(shipper.accNum || shipper.email || shipper._docId || shipper.name || "").toLowerCase(),
+      shipper,
+    ])
+  ).values()].sort((a, b) => getShipperName(a).localeCompare(getShipperName(b)));
+}
 
 function parseAmount(value) {
   const parsed = Number(String(value ?? "").replace(/[^\d.-]/g, ""));
@@ -152,47 +203,104 @@ function ShipperDirectory({ shippers, shipments, invoices, search, setSearch, on
   );
 }
 
-function InvoiceHistory({ invoices, settings, shipperId }) {
+const INVOICE_NEXT_ACTIONS = {
+  Pending: [
+    { label: "Mark sent", to: "Sent", icon: Send },
+    { label: "Mark paid", to: "Paid" },
+    { label: "Cancel", to: "Cancelled", icon: XCircle, danger: true },
+  ],
+  Sent: [
+    { label: "Mark paid", to: "Paid" },
+    { label: "Cancel", to: "Cancelled", icon: XCircle, danger: true },
+  ],
+  Cancelled: [
+    { label: "Reinstate", to: "Pending" },
+  ],
+};
+
+function InvoiceHistory({ invoices, settings, shipperId, onUpdateStatus }) {
+  const { updateInvoiceStatus: ctxUpdateInvoiceStatus } = useContext(AppContext);
   const history = shipperId ? invoices.filter((invoice) => invoice.shipperId === shipperId) : invoices;
   if (history.length === 0) return null;
+  const updateStatus = onUpdateStatus || ctxUpdateInvoiceStatus;
+  const handleStatus = async (invoice, to) => {
+    if (!updateStatus) return;
+    const label = INVOICE_NEXT_ACTIONS[invoice.status || "Pending"]?.find((a) => a.to === to)?.label || to;
+    if (to === "Cancelled" && !window.confirm(`Cancel invoice ${invoice.id}?`)) return;
+    try {
+      await updateStatus(invoice.id, to);
+    } catch (error) {
+      window.alert(error?.message || "Could not update invoice status.");
+    }
+  };
   return (
     <Card className="overflow-hidden">
       <div className="border-b border-slate-100 px-5 py-4">
         <h2 className="font-semibold text-[#0A2342]">{shipperId ? "Shipper invoice history" : "Recent invoices"}</h2>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[620px] text-left text-sm">
+        <table className="w-full min-w-[720px] text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
             <tr>
               <th className="px-5 py-3 font-medium">Invoice</th>
               <th className="px-5 py-3 font-medium">Shipper</th>
+              <th className="px-5 py-3 font-medium">Period</th>
               <th className="px-5 py-3 font-medium">Delivered</th>
               <th className="px-5 py-3 font-medium">Net settlement</th>
               <th className="px-5 py-3 font-medium">Status</th>
-              <th className="px-5 py-3 font-medium">PDF</th>
+              <th className="px-5 py-3 font-medium">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {history.map((invoice) => (
-              <tr key={invoice._docId || invoice.id}>
-                <td className="px-5 py-3.5 font-medium text-[#0A2342]">{invoice.id}</td>
-                <td className="px-5 py-3.5 text-slate-600">{invoice.cust}</td>
-                <td className="px-5 py-3.5 text-slate-600">{invoice.deliveredParcelCount ?? "-"}</td>
-                <td className="px-5 py-3.5 font-medium text-slate-700">{invoice.amount}</td>
-                <td className="px-5 py-3.5"><StatusPill s={invoice.status || "Pending"} /></td>
-                <td className="px-5 py-3.5">
-                  <button
-                    type="button"
-                    onClick={() => generateInvoicePDF(invoice, settings)}
-                    className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-[#0A2342]"
-                    title={`Download ${invoice.id}`}
-                    aria-label={`Download invoice ${invoice.id}`}
-                  >
-                    <Download size={15} />
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {history.map((invoice) => {
+              const actions = INVOICE_NEXT_ACTIONS[invoice.status || "Pending"] || [];
+              return (
+                <tr key={invoice._docId || invoice.id}>
+                  <td className="px-5 py-3.5 font-medium text-[#0A2342]">{invoice.id}</td>
+                  <td className="px-5 py-3.5 text-slate-600">{invoice.cust}</td>
+                  <td className="px-5 py-3.5 text-slate-500 text-xs">
+                    {invoice.periodFrom || invoice.periodTo
+                      ? `${invoice.periodFrom || "…"} → ${invoice.periodTo || "…"}`
+                      : "All time"}
+                  </td>
+                  <td className="px-5 py-3.5 text-slate-600">{invoice.deliveredParcelCount ?? "-"}</td>
+                  <td className="px-5 py-3.5 font-medium text-slate-700">{invoice.amount}</td>
+                  <td className="px-5 py-3.5"><StatusPill s={invoice.status || "Pending"} /></td>
+                  <td className="px-5 py-3.5">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => generateInvoicePDF(invoice, settings)}
+                        className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-[#0A2342]"
+                        title={`Download ${invoice.id}`}
+                        aria-label={`Download invoice ${invoice.id}`}
+                      >
+                        <Download size={15} />
+                      </button>
+                      {actions.map((action) => {
+                        const Icon = action.icon;
+                        return (
+                          <button
+                            key={action.to}
+                            type="button"
+                            onClick={() => handleStatus(invoice, action.to)}
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium ${
+                              action.danger
+                                ? "text-red-600 hover:bg-red-50"
+                                : "text-[#0A2342] hover:bg-slate-100"
+                            }`}
+                            title={`${action.label} — ${invoice.id}`}
+                          >
+                            {Icon && <Icon size={12} className="mr-1 inline" />}
+                            {action.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -209,10 +317,13 @@ export default function AdminInvoices() {
     invoices = [],
     settings = {},
     generateInvoice,
+    updateInvoiceStatus,
   } = useContext(AppContext);
   const [search, setSearch] = useState("");
   const [deliveryCharges, setDeliveryCharges] = useState("0");
   const [paymentStatus, setPaymentStatus] = useState("Pending");
+  const [periodFrom, setPeriodFrom] = useState("");
+  const [periodTo, setPeriodTo] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [saveSuccess, setSaveSuccess] = useState("");
@@ -220,22 +331,13 @@ export default function AdminInvoices() {
   useEffect(() => {
     setDeliveryCharges("0");
     setPaymentStatus("Pending");
+    setPeriodFrom("");
+    setPeriodTo("");
     setSaveError("");
     setSaveSuccess("");
   }, [shipperId]);
 
-  const shippers = useMemo(() => [...new Map(
-    customers
-      .filter((customer) =>
-        customer.role === "client" ||
-        customer.role === "shipper" ||
-        Boolean(customer.accNum)
-      )
-      .map((shipper) => [
-        String(shipper.accNum || shipper.email || shipper._docId || shipper.name || "").toLowerCase(),
-        shipper,
-      ])
-  ).values()].sort((a, b) => getShipperName(a).localeCompare(getShipperName(b))), [customers]);
+  const shippers = useMemo(() => buildShipperList(customers, shipments), [customers, shipments]);
 
   const selectedShipper = shippers.find((shipper) => getShipperKey(shipper) === shipperId);
   const shipperParcels = useMemo(
@@ -248,13 +350,27 @@ export default function AdminInvoices() {
     invoices.flatMap((invoice) => invoice.shipmentIds || [])
   ), [invoices]);
   const deliveredParcels = shipperParcels.filter((shipment) => shipment.status === "Delivered");
-  const readyParcels = deliveredParcels.filter((shipment) => !invoicedShipmentIds.has(shipment._docId || shipment.id));
+  const unbilledParcels = deliveredParcels.filter((shipment) => !invoicedShipmentIds.has(shipment._docId || shipment.id));
+  const readyParcels = unbilledParcels.filter((shipment) => {
+    if (!periodFrom && !periodTo) return true;
+    const key = getShipmentDateKey(shipment);
+    if (!key) return false;
+    if (periodFrom && key < periodFrom) return false;
+    if (periodTo && key > periodTo) return false;
+    return true;
+  });
+  const periodFilteredOut = unbilledParcels.length - readyParcels.length;
   const totalCOD = readyParcels.reduce((sum, shipment) => sum + parseAmount(shipment.codAmount ?? shipment.cod), 0);
   const totalDeliveredCOD = deliveredParcels.reduce((sum, shipment) => sum + parseAmount(shipment.codAmount ?? shipment.cod), 0);
-  const alreadyInvoicedCount = deliveredParcels.length - readyParcels.length;
+  const alreadyInvoicedCount = deliveredParcels.length - unbilledParcels.length;
   const charges = Math.max(0, parseAmount(deliveryCharges));
   const netSettlement = totalCOD - charges;
   const statusCounts = shipperParcels.reduce((counts, shipment) => {
+    const status = String(shipment.status || "Unknown").trim();
+    counts[status] = (counts[status] || 0) + 1;
+    return counts;
+  }, {});
+  const invoiceStatusCounts = readyParcels.reduce((counts, shipment) => {
     const status = String(shipment.status || "Unknown").trim();
     counts[status] = (counts[status] || 0) + 1;
     return counts;
@@ -280,7 +396,9 @@ export default function AdminInvoices() {
         deliveryCharges: charges,
         netPayable: netSettlement,
         shipmentIds: readyParcels.map((shipment) => shipment._docId || shipment.id).filter(Boolean),
-        parcelSummary: statusCounts,
+        parcelSummary: invoiceStatusCounts,
+        periodFrom,
+        periodTo,
       });
       setSaveSuccess(`Invoice ${invoice.id} created. These parcels are now marked as invoiced.`);
       setDeliveryCharges("0");
@@ -418,7 +536,32 @@ export default function AdminInvoices() {
                   <span className="text-slate-600">COD amount</span>
                   <strong className="text-slate-800">{formatCurrency(totalCOD)}</strong>
                 </div>
+                {periodFilteredOut > 0 && (
+                  <p className="mt-2 text-xs text-slate-400">{periodFilteredOut} unbilled parcel{periodFilteredOut === 1 ? "" : "s"} outside the selected period.</p>
+                )}
               </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Billing from">
+                  <input
+                    type="date"
+                    value={periodFrom}
+                    onChange={(event) => setPeriodFrom(event.target.value)}
+                    className={inputCls}
+                    aria-label="Billing period start date"
+                  />
+                </Field>
+                <Field label="Billing to">
+                  <input
+                    type="date"
+                    value={periodTo}
+                    onChange={(event) => setPeriodTo(event.target.value)}
+                    className={inputCls}
+                    aria-label="Billing period end date"
+                  />
+                </Field>
+              </div>
+              <p className="-mt-2 text-xs text-slate-400">Leave dates empty to invoice all unbilled delivered parcels.</p>
 
               <Field label="Delivery charges deducted (total)">
                 <div className="relative">
@@ -438,6 +581,7 @@ export default function AdminInvoices() {
               <Field label="Payment status">
                 <select value={paymentStatus} onChange={(event) => setPaymentStatus(event.target.value)} className={inputCls}>
                   <option value="Pending">Pending</option>
+                  <option value="Sent">Sent to shipper</option>
                   <option value="Paid">Paid</option>
                 </select>
               </Field>
@@ -468,7 +612,12 @@ export default function AdminInvoices() {
             </form>
           </Card>
 
-          <InvoiceHistory invoices={invoices} settings={settings} shipperId={getShipperKey(selectedShipper)} />
+          <InvoiceHistory
+            invoices={invoices}
+            settings={settings}
+            shipperId={getShipperKey(selectedShipper)}
+            onUpdateStatus={updateInvoiceStatus}
+          />
         </div>
       </div>
     </div>

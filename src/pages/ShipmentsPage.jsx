@@ -11,6 +11,7 @@ import TrackShipmentModal from "../components/TrackShipmentModal";
 import CreateBookingModal from "../components/CreateBookingModal";
 import EditShipmentModal from "../components/EditShipmentModal";
 import BulkStatusUpdateModal from "../components/BulkStatusUpdateModal";
+import DeleteConfirmModal from "../components/DeleteConfirmModal";
 import { AppContext } from "../context/AppContext";
 import { useLanguage } from "../context/LanguageContext";
 import {
@@ -20,6 +21,7 @@ import {
   ACTIVE_SHIPMENT_STATUSES,
   FAILED_DELIVERY_STATUSES,
   RETURN_SHIPMENT_STATUSES,
+  BRAND_LOGO_URL,
 } from "../lib/constants";
 import { generateAWB, generateAWBs, generateLoadSheet, generateBarcodeSheet, exportToCSV } from "../lib/pdfGenerator";
 import { shipmentMatchesTracking, trackingAliasLabel } from "../lib/trackingBind";
@@ -126,6 +128,12 @@ export default function ShipmentsPage({ go }) {
   const [editingShipment, setEditingShipment] = useState(null);
   const [showBulkStatusModal, setShowBulkStatusModal] = useState(false);
   const [bulkStatusInitialIds, setBulkStatusInitialIds] = useState([]);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deletingShipment, setDeletingShipment] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkDeleteError, setBulkDeleteError] = useState("");
 
   // Load Sheet Modal State with Full Preset, Shipper Search & Parcel Selection
   const [showLoadSheetModal, setShowLoadSheetModal] = useState(false);
@@ -366,14 +374,69 @@ export default function ShipmentsPage({ go }) {
     setDateTo("");
   };
 
-  const handleDelete = async (shipment) => {
-    if (window.confirm(`${t("Are you sure you want to delete this shipment?")} (${shipment.id})`)) {
-      try {
-        await deleteShipment(shipment.id);
-      } catch (err) {
-        alert(err.message || "Failed to delete shipment");
-      }
+  const handleDelete = (shipment) => {
+    if (shipment.status !== "Booked") {
+      alert("Only shipments with status 'Booked' can be deleted.");
+      return;
     }
+    setDeleteError("");
+    setDeleteTarget(shipment);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeletingShipment(true);
+    setDeleteError("");
+    try {
+      await deleteShipment(deleteTarget.id);
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err.message || "Failed to delete shipment");
+    } finally {
+      setDeletingShipment(false);
+    }
+  };
+
+  const closeDeleteModal = () => {
+    if (deletingShipment) return;
+    setDeleteTarget(null);
+    setDeleteError("");
+  };
+
+  const handleBulkDelete = () => {
+    const nonBooked = selectedIds.filter(
+      (id) => baseShipments.find((s) => s.id === id)?.status !== "Booked"
+    );
+    if (nonBooked.length > 0) {
+      alert("Only shipments with status 'Booked' can be deleted. Please deselect non-Booked parcels and try again.");
+      return;
+    }
+    setBulkDeleteError("");
+    setBulkDeleteOpen(true);
+  };
+
+  const confirmBulkDelete = async () => {
+    setBulkDeleting(true);
+    setBulkDeleteError("");
+    const ids = [...selectedIds];
+    try {
+      const results = await Promise.allSettled(ids.map((id) => deleteShipment(id)));
+      const failed = results.filter((r) => r.status === "rejected").length;
+      if (failed > 0) {
+        setBulkDeleteError(`${failed} of ${ids.length} parcel(s) could not be deleted.`);
+      } else {
+        setSelectedIds([]);
+        setBulkDeleteOpen(false);
+      }
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
+  const closeBulkDeleteModal = () => {
+    if (bulkDeleting) return;
+    setBulkDeleteOpen(false);
+    setBulkDeleteError("");
   };
 
   const openEdit = (shipment) => {
@@ -443,13 +506,13 @@ export default function ShipmentsPage({ go }) {
         
         {/* Left: Breadcrumb / Portal Badge */}
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <div className="w-8 h-8 rounded-lg bg-[#0A2342] text-[#F4C430] flex items-center justify-center font-bold text-xs shadow">
-            OMS
+          <div className="w-8 h-8 rounded-lg bg-[#0A2342] text-[#F4C430] flex items-center justify-center font-bold text-xs shadow overflow-hidden">
+            <img src={settings.logoUrl || BRAND_LOGO_URL} alt="logo" className="w-full h-full object-contain bg-white p-0.5" />
           </div>
           <div>
             <div className="font-bold text-sm text-[#0A2342] leading-none flex items-center gap-1.5">
-              <span>{settings.companyName || "Flax Couriers"} OMS</span>
-              <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-mono">OMS</span>
+              <span>{settings.companyName || "Flax Couriers"}</span>
+              <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-mono">Portal</span>
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5 font-medium">{t("Parcel Ledger")}</div>
           </div>
@@ -1230,46 +1293,43 @@ export default function ShipmentsPage({ go }) {
 
       {/* ── FLOATING BULK ACTIONS BAR (When Checkboxes Are Selected) ── */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 bg-[#0A2342] text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-4 border border-white/10 animate-fadeUp">
-          <span className="text-xs font-bold text-amber-400 font-mono">
+        <div className="fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 bg-[#0A2342] text-white px-2 sm:px-5 py-2 sm:py-3 rounded-2xl shadow-2xl flex flex-wrap items-center justify-center gap-1.5 sm:gap-4 border border-white/10 animate-fadeUp max-w-[calc(100vw-12px)]">
+          <span className="text-xs font-bold text-amber-400 font-mono whitespace-nowrap px-1">
             {selectedIds.length} {t("parcels selected")}
           </span>
-          <div className="h-4 w-px bg-white/20" />
+          <div className="hidden sm:block h-4 w-px bg-white/20" />
           <button
             onClick={() => generateAWBs(selectedTableShipments, settings)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-[#0A2342] font-bold text-xs hover:bg-slate-100 transition shadow-xs"
+            className="flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl bg-white text-[#0A2342] font-bold text-[10px] sm:text-xs hover:bg-slate-100 transition shadow-xs whitespace-nowrap"
           >
-            <FileText size={14} className="text-blue-600" /> {t("Download Selected AWBs")}
+            <FileText size={12} className="text-blue-600" /> <span className="hidden sm:inline">{t("Download Selected AWBs")}</span><span className="sm:hidden">AWBs</span>
           </button>
           <button
             onClick={() => generateLoadSheet(selectedTableShipments, settings)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F4C430] hover:bg-yellow-400 text-[#0A2342] font-bold text-xs transition shadow-xs"
+            className="flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl bg-[#F4C430] hover:bg-yellow-400 text-[#0A2342] font-bold text-[10px] sm:text-xs transition shadow-xs whitespace-nowrap"
           >
-            <ClipboardList size={14} /> {t("Download Load Sheet")}
+            <ClipboardList size={12} /> <span className="hidden sm:inline">{t("Download Load Sheet")}</span><span className="sm:hidden">Load Sheet</span>
           </button>
           <button
             onClick={() => generateBarcodeSheet(selectedTableShipments, settings)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white font-bold text-xs transition shadow-xs"
+            className="flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white font-bold text-[10px] sm:text-xs transition shadow-xs whitespace-nowrap"
           >
-            <Barcode size={14} /> {t("Barcode Labels")}
+            <Barcode size={12} /> <span className="hidden sm:inline">{t("Barcode Labels")}</span><span className="sm:hidden">Barcodes</span>
           </button>
           {userRole === "admin" && (
             <button
               onClick={() => openBulkStatusModal(selectedIds)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition"
+              className="flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-[10px] sm:text-xs transition whitespace-nowrap"
             >
-              <CheckSquare size={14} className="text-[#F4C430]" /> {t("Update Status")}
+              <CheckSquare size={12} className="text-[#F4C430]" /> <span className="hidden sm:inline">{t("Update Status")}</span><span className="sm:hidden">Status</span>
             </button>
           )}
           <button
-            onClick={async () => {
-              if (!confirm(`Delete ${selectedIds.length} selected parcel(s)? This cannot be undone.`)) return;
-              for (const id of selectedIds) await deleteShipment(id);
-              setSelectedIds([]);
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-500/90 hover:bg-red-500 text-white font-bold text-xs transition shadow-xs"
+            onClick={handleBulkDelete}
+            disabled={bulkDeleting}
+            className="flex items-center gap-1 px-2 sm:px-3 py-1.5 rounded-xl bg-red-500/90 hover:bg-red-500 text-white font-bold text-[10px] sm:text-xs transition shadow-xs whitespace-nowrap disabled:opacity-50"
           >
-            <Trash2 size={14} /> {t("Delete")}
+            <Trash2 size={12} /> {t("Delete")}
           </button>
           <button
             onClick={() => setSelectedIds([])}
@@ -1290,6 +1350,39 @@ export default function ShipmentsPage({ go }) {
           onSubmit={handleBulkStatusSubmit}
         />
       )}
+
+      <DeleteConfirmModal
+        open={!!deleteTarget}
+        title="Delete Shipment"
+        message={
+          <>
+            Are you sure you want to delete shipment{" "}
+            <span className="font-mono font-bold text-[#0A2342]">{deleteTarget?.id}</span>?
+          </>
+        }
+        deleting={deletingShipment}
+        deletingText={`Deleting shipment ${deleteTarget?.id || ""}...`}
+        error={deleteError}
+        onCancel={closeDeleteModal}
+        onConfirm={confirmDelete}
+      />
+
+      <DeleteConfirmModal
+        open={bulkDeleteOpen}
+        title="Delete Selected Parcels"
+        message={
+          <>
+            Are you sure you want to delete{" "}
+            <span className="font-mono font-bold text-[#0A2342]">{selectedIds.length} selected parcel(s)</span>?
+          </>
+        }
+        confirmLabel={`Delete (${selectedIds.length})`}
+        deleting={bulkDeleting}
+        deletingText={`Deleting ${selectedIds.length} parcel(s)...`}
+        error={bulkDeleteError}
+        onCancel={closeBulkDeleteModal}
+        onConfirm={confirmBulkDelete}
+      />
 
       {/* ── LOAD SHEET & BULK AWB DOWNLOAD MODAL (Full Feature Set) ── */}
       {showLoadSheetModal && (

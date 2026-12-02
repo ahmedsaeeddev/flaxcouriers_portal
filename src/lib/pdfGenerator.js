@@ -1,5 +1,6 @@
 import jsPDF from "jspdf";
 import JsBarcode from "jsbarcode";
+import QRCode from "qrcode";
 import {
   ACTIVE_SHIPMENT_STATUSES,
   BRAND_LOGO_URL,
@@ -946,33 +947,27 @@ export async function generateShipmentInvoicePDF(invoiceRequest, settings = {}) 
   doc.save(`Invoice_${date}_${fileShipper}.pdf`);
 }
 
-export async function generateDeliverySheetPDF(sheet = {}, settings = {}) {
+export async function generateDeliverySheetPDF(sheet = {}, settings = {}, options = {}) {
+  const { openPrintDialog = false } = options || {};
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const companyName = settings.companyName || "Flax Couriers";
   const parcels = sheet.parcels || [];
   const width = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const left = 12;
-  const right = width - 12;
+  const left = 15;
+  const right = width - 15;
   const contentWidth = right - left;
   const parseAmount = (value) => Number(String(value || 0).replace(/[^\d.-]/g, "")) || 0;
   const totalCOD = parcels.reduce((sum, parcel) => sum + (Number(parcel.codAmount) || parseAmount(parcel.cod)), 0);
-  const deliveredCOD = parcels.reduce((sum, parcel) => {
-    if (parcel.status === "Delivered") return sum + (Number(parcel.codAmount) || 0);
-    if (parcel.status === "Partial Delivery") return sum + (Number(parcel.receivedAmount) || 0);
-    return sum;
-  }, 0);
   const balance = Number.isFinite(Number(sheet.balance))
     ? Number(sheet.balance)
-    : deliveredCOD - Number(sheet.totalReceivedAmount || 0) - Number(sheet.totalFuelCharges || 0);
-  const columns = [
-    { title: "CN #", x: left + 1 },
-    { title: "Consignee", x: left + 31 },
-    { title: "Status", x: left + 79 },
-    { title: "COD", x: left + 124 },
-    { title: "Received", x: left + 155 },
-  ];
-  const rowHeight = 17;
+    : parcels.reduce((sum, parcel) => {
+        if (parcel.status === "Delivered") return sum + (Number(parcel.codAmount) || 0);
+        if (parcel.status === "Partial Delivery") return sum + (Number(parcel.receivedAmount) || 0);
+        return sum;
+      }, 0) - Number(sheet.totalReceivedAmount || 0) - Number(sheet.totalFuelCharges || 0);
+  void balance;
+
   const truncate = (text, maxWidth) => {
     let output = String(text || "—");
     while (output.length > 1 && doc.getTextWidth(output) > maxWidth) {
@@ -980,77 +975,274 @@ export async function generateDeliverySheetPDF(sheet = {}, settings = {}) {
     }
     return output;
   };
-  let pageNumber = 1;
-  const drawPageHeader = async () => {
-    doc.setFillColor(10, 35, 66);
-    doc.rect(0, 0, width, 31, "F");
-    await addBrandLogo(doc, settings, companyName, left, 2, 40, 27);
-    doc.setTextColor(244, 196, 48);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(13);
-    doc.text(companyName.toUpperCase(), left + 48, 12, { maxWidth: width - left - 60 });
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(10);
-    doc.text(`DELIVERY SHEET · ${sheet.id || "UNSAVED"}`, left + 48, 22);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
-    doc.text(`Page ${pageNumber}`, right, 27, { align: "right" });
+  const money = (value) => `Rs ${Number(value || 0).toLocaleString()}`;
 
-    doc.setTextColor(10, 35, 66);
-    doc.setFontSize(8);
-    doc.text(`Rider: ${sheet.riderName || "—"}  ·  ${sheet.riderPhone || ""}`, left, 40);
-    doc.text(`${sheet.branch || "—"}  ·  ${sheet.area || "—"}  ·  ${sheet.date || "—"}`, left, 46);
-    doc.setFontSize(7.5);
-    doc.text(`${parcels.length} parcels  ·  COD Rs ${totalCOD.toLocaleString()}  ·  Balance Rs ${balance.toLocaleString()}`, left, 52);
+  // ── Column boundaries for the parcel table ──
+  const colX = [left, left + 38, left + 94, left + 122, left + 164, right];
+  const colTitles = ["Customer / CN", "Receiver Details", "Receiver Phone", "Shipper / COD", "Signature"];
+  const headerRowH = 7;
+  const rowH = 20;
 
-    doc.setFillColor(240, 244, 248);
-    doc.rect(left, 58, contentWidth, 8, "F");
+  const drawColumnHeader = (y) => {
+    doc.setFillColor(240, 240, 240);
+    doc.rect(left, y, contentWidth, headerRowH, "F");
+    doc.setDrawColor(0);
+    doc.setLineWidth(0.3);
+    doc.rect(left, y, contentWidth, headerRowH);
+    colX.slice(0, -1).forEach((x, i) => {
+      doc.line(x, y, x, y + headerRowH);
+    });
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.5);
-    columns.forEach((column) => doc.text(column.title, column.x, 63.5));
+    doc.setTextColor(0);
+    colTitles.forEach((title, i) => {
+      doc.text(title, colX[i] + 2, y + 4.8);
+    });
     doc.setFont("helvetica", "normal");
-    return 68;
+    return y + headerRowH;
   };
 
-  let y = await drawPageHeader();
-  for (const [index, parcel] of parcels.entries()) {
-    if (y + rowHeight > pageHeight - 12) {
-      doc.addPage();
-      pageNumber += 1;
-      y = await drawPageHeader();
-    }
-    if (index % 2 === 1) {
-      doc.setFillColor(248, 250, 252);
-      doc.rect(left, y - 2, contentWidth, rowHeight, "F");
-    }
+  const drawContinuationHeader = async () => {
+    doc.setFillColor(10, 35, 66);
+    doc.rect(0, 0, width, 12, "F");
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.text(`DELIVERY SHEET · ${sheet.id || "UNSAVED"}`, left, 8);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.text(`Page ${pageNumber}`, right, 8, { align: "right" });
+    return drawColumnHeader(16);
+  };
 
-    const values = [
-      parcel.trackingId || parcel.shipmentId || "—",
-      parcel.cust || "Consignee",
-      parcel.status || "Out for Delivery",
-      `Rs ${Number(parcel.codAmount || parseAmount(parcel.cod)).toLocaleString()}`,
-      `Rs ${Number(parcel.receivedAmount || 0).toLocaleString()}`,
-    ];
-    const maxWidths = [28, 46, 43, 29, 29];
-    doc.setFontSize(7.5);
-    values.forEach((value, valueIndex) => {
-      doc.text(truncate(value, maxWidths[valueIndex]), columns[valueIndex].x, y + 3);
+  let pageNumber = 1;
+  let y = 10;
+
+  // ── Document header (logo + company + DS number) ──
+  doc.setDrawColor(0);
+  doc.setLineWidth(0.4);
+  doc.rect(left, y, 16, 16);
+  await addBrandLogo(doc, settings, companyName, left + 1, y + 1, 14, 14);
+
+  doc.setTextColor(10, 35, 66);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(13);
+  doc.text(companyName.toUpperCase(), left + 20, y + 7);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.setTextColor(90, 90, 90);
+  doc.text("Courier & Logistics", left + 20, y + 12.5);
+
+  doc.setFontSize(9);
+  doc.setTextColor(10, 35, 66);
+  doc.text("DS NUMBER:", right - 62, y + 5);
+  doc.setTextColor(220, 38, 38);
+  doc.setFont("helvetica", "bold");
+  doc.text(String(sheet.id || "UNSAVED"), right - 2, y + 5, { align: "right" });
+  doc.setFont("helvetica", "normal");
+  doc.setTextColor(70, 70, 70);
+  doc.setFontSize(8);
+  doc.text(`Sheet Date: ${sheet.date || "—"}`, right, y + 11, { align: "right" });
+
+  y += 20;
+  doc.setDrawColor(0);
+  doc.setLineWidth(0.6);
+  doc.line(left, y, right, y);
+  y += 6;
+
+  // ── Details grid (4 cols × 2 rows) ──
+  const detailRows = [
+    [
+      ["Rider Name", sheet.riderName || "—"],
+      ["Delivery Sheet Status", sheet.status || "Open"],
+      ["Delivery Sheet Code", sheet.id || "—"],
+      ["Created / Print", `${sheet.createdBy || "admin"} · ${sheet.date || "—"}`],
+    ],
+    [
+      ["Origin", sheet.origin || "—"],
+      ["Route", sheet.area || "Other"],
+      ["Total Records", String(sheet.totalParcels || parcels.length)],
+      ["Total COD", money(totalCOD)],
+    ],
+  ];
+  const colW = contentWidth / 4;
+  detailRows.forEach((row) => {
+    row.forEach(([label, value], i) => {
+      const x = left + i * colW;
+      doc.setFontSize(6.5);
+      doc.setTextColor(120, 120, 120);
+      doc.setFont("helvetica", "normal");
+      doc.text(label, x, y);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9);
+      doc.setTextColor(10, 35, 66);
+      doc.text(truncate(value, colW - 6), x, y + 4.5);
+      doc.setFont("helvetica", "normal");
     });
-    const details = [
-      parcel.receiverPhone && `Phone: ${parcel.receiverPhone}`,
-      parcel.city && `City: ${parcel.city}`,
-      `Payment: ${parcel.paymentStatus || "Unpaid"}`,
-      parcel.reason && `Reason: ${parcel.reason}`,
-    ].filter(Boolean).join("  |  ") || "—";
-    doc.setFontSize(6.5);
-    doc.text(doc.splitTextToSize(details, contentWidth - 3), left + 1, y + 8);
-    doc.setDrawColor(230, 234, 239);
-    doc.line(left, y + rowHeight - 1, right, y + rowHeight - 1);
-    y += rowHeight;
+    y += 11;
+  });
+  doc.setDrawColor(210, 210, 210);
+  doc.setLineWidth(0.2);
+  doc.line(left, y - 1, right, y - 1);
+  y += 4;
+
+  // ── Parcel List ──
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.setTextColor(0);
+  doc.text("Parcel List", left, y);
+  doc.setDrawColor(190, 190, 190);
+  doc.setLineWidth(0.3);
+  doc.line(left, y + 1.5, right, y + 1.5);
+  y += 5;
+
+  // Draw table header on first page
+  if (parcels.length > 0) {
+    y = drawColumnHeader(y);
   }
 
+  for (const parcel of parcels) {
+    if (y + rowH > pageHeight - 14) {
+      doc.addPage();
+      pageNumber += 1;
+      y = await drawContinuationHeader();
+    }
+
+    // Row border + column separators
+    doc.setDrawColor(200, 200, 200);
+    doc.setLineWidth(0.25);
+    doc.rect(left, y, contentWidth, rowH);
+    colX.slice(1, -1).forEach((x) => doc.line(x, y, x, y + rowH));
+
+    const pad = 2;
+    // Col 1: Customer / CN
+    let tx = colX[0] + pad;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(10, 35, 66);
+    doc.text(truncate(parcel.trackingId || parcel.shipmentId || "—", 34), tx, y + 5);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(80, 80, 80);
+    doc.text(truncate(parcel.cust || "—", 34), tx, y + 9.5);
+
+    // Col 2: Receiver Details
+    tx = colX[1] + pad;
+    doc.setFontSize(6.5);
+    doc.setTextColor(60, 60, 60);
+    const addrLines = [
+      `Name: ${parcel.cust || "—"}`,
+      `Ad: ${parcel.receiverAddress || "—"}`,
+      parcel.city || "",
+    ];
+    addrLines.forEach((line, i) => {
+      if (line) doc.text(truncate(line, 50), tx, y + 4.5 + i * 3.2);
+    });
+
+    // Col 3: Receiver Phone
+    tx = colX[2] + pad;
+    doc.text(`Ph#: ${parcel.receiverPhone || "N/A"}`, tx, y + 6);
+    doc.text("Alt Ph#: N/A", tx, y + 9.5);
+
+    // Col 4: Shipper / COD
+    tx = colX[3] + pad;
+    doc.setFontSize(6.5);
+    doc.setTextColor(60, 60, 60);
+    doc.text(truncate(parcel.shipper || "—", 34), tx, y + 5);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(10, 35, 66);
+    doc.text(money(parcel.codAmount), tx, y + 8.8);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(60, 60, 60);
+    doc.text("Service: COD", tx, y + 12.5);
+
+    // Col 5: Signature — intentionally blank space
+    y += rowH;
+  }
+
+  // ── QR code (real QR of the sheet id) ──
+  try {
+    const qrDataUrl = await QRCode.toDataURL(String(sheet.id || sheet._docId || "DS"), {
+      width: 160,
+      margin: 1,
+      color: { dark: "#000000", light: "#ffffff" },
+    });
+    const qrSize = 26;
+    const qrX = right - qrSize;
+    if (y + qrSize + 8 > pageHeight - 14) {
+      doc.addPage();
+      pageNumber += 1;
+      y = await drawContinuationHeader();
+    }
+    doc.setDrawColor(180, 180, 180);
+    doc.setLineWidth(0.3);
+    doc.rect(qrX, y, qrSize, qrSize);
+    doc.addImage(qrDataUrl, "PNG", qrX + 1.5, y + 1.5, qrSize - 3, qrSize - 3);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(100, 100, 100);
+    doc.text(`Scan: ${sheet.id || ""}`, qrX + qrSize / 2, y + qrSize + 4, { align: "center" });
+    y += qrSize + 9;
+  } catch (e) {
+    // QR generation is best-effort
+  }
+
+  // ── Signature section ──
+  const sigH = 30;
+  if (y + sigH > pageHeight - 14) {
+    doc.addPage();
+    pageNumber += 1;
+    y = await drawContinuationHeader();
+  }
+  doc.setFillColor(245, 245, 245);
+  doc.rect(left, y, contentWidth, sigH, "F");
+  doc.setDrawColor(0);
+  doc.setLineWidth(0.6);
+  doc.rect(left, y, contentWidth, sigH);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(0);
+  doc.text("Signature Section", left + 3, y + 6);
+
+  const sigLabels = ["COURIER OFFICER", "SECURITY OFFICER", "OPS OFFICER", "AMO OFFICER"];
+  const sigGap = 3;
+  const sigBoxW = (contentWidth - sigGap * 3 - 6) / 4;
+  sigLabels.forEach((label, i) => {
+    const bx = left + 3 + i * (sigBoxW + sigGap);
+    const by = y + 9;
+    const bh = sigH - 12;
+    doc.setDrawColor(120, 120, 120);
+    doc.setLineWidth(0.3);
+    doc.rect(bx, by, sigBoxW, bh);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.5);
+    doc.setTextColor(80, 80, 80);
+    doc.text(label, bx + 2, by + 4);
+    doc.setFont("helvetica", "normal");
+    doc.setDrawColor(140, 140, 140);
+    doc.setLineWidth(0.2);
+    doc.line(bx + 2, by + bh - 3, bx + sigBoxW - 2, by + bh - 3);
+  });
+
   const safeId = String(sheet.id || "Delivery_Sheet").replace(/[^\w-]/g, "_");
-  doc.save(`${safeId}.pdf`);
+
+  if (openPrintDialog) {
+    // Open in new window with print dialog
+    const pdfBlob = doc.output("blob");
+    const pdfUrl = URL.createObjectURL(pdfBlob);
+    const newWindow = window.open(pdfUrl, "_blank");
+    if (newWindow) {
+      newWindow.onload = () => {
+        setTimeout(() => newWindow.print(), 500);
+      };
+    } else {
+      // Fallback if popup blocked: save directly
+      doc.save(`${safeId}.pdf`);
+    }
+  } else {
+    doc.save(`${safeId}.pdf`);
+  }
 }
 
 export async function generateReturnSheetPDF(sheet = {}, settings = {}) {

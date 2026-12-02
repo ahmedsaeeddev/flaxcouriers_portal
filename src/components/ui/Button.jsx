@@ -24,7 +24,7 @@ export default function Button({ children, variant = "primary", className = "", 
   return (
     <button
       style={variant === "primary" ? { background: `linear-gradient(135deg, ${YELLOW}, ${YELLOW_DEEP})` } : {}}
-      className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition-all duration-200 disabled:opacity-40 disabled:pointer-events-none ${styles[variant]} ${className}`}
+      className={`pressable inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition-all duration-200 disabled:opacity-40 disabled:pointer-events-none ${styles[variant]} ${className}`}
       {...rest}
     >
       {translateChildren(children)}

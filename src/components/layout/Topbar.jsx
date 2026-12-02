@@ -35,8 +35,8 @@ export default function Topbar({ title, subtitle, onMenu, dark, setDark, setPage
 
   return (
     <div
-      className={`sticky top-0 z-20 flex items-center gap-3 lg:gap-4 px-5 lg:px-8 py-3.5 border-b backdrop-blur-xl ${
-        dark ? "bg-[#0A2342]/90 border-white/10" : "bg-white/85 border-slate-100"
+      className={`sticky top-0 z-20 flex items-center gap-3 lg:gap-4 px-5 lg:px-8 py-3.5 border-b backdrop-blur-2xl ${
+        dark ? "bg-[#0A2342]/75 border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]" : "bg-white/70 border-white/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.8),0_8px_24px_-12px_rgba(10,35,66,0.15)]"
       }`}
     >
       <button className={collapsed ? "" : "lg:hidden"} onClick={onMenu} aria-label="Open sidebar">
@@ -146,7 +146,7 @@ export default function Topbar({ title, subtitle, onMenu, dark, setDark, setPage
         </button>
 
         {showNotifPanel && (
-          <div className={`absolute right-0 mt-2.5 w-80 rounded-2xl shadow-xl border overflow-hidden animate-fadeUp z-50 ${dark ? "bg-[#0d223f] border-white/10 text-white" : "bg-white border-slate-100 text-slate-800"}`}>
+          <div className={`absolute right-0 mt-2.5 w-80 rounded-2xl shadow-2xl border backdrop-blur-2xl overflow-hidden animate-fadeUp z-50 glass ${dark ? "text-white" : "text-slate-800"}`}>
             <div className="p-3.5 border-b border-slate-100 dark:border-white/5 flex justify-between items-center bg-slate-50/50 dark:bg-white/5">
               <span className="font-semibold text-xs uppercase tracking-wider">{t("System Activity")}</span>
               <span className="text-[10px] font-medium text-slate-400 bg-slate-100 dark:bg-white/10 px-2 py-0.5 rounded-full">{notifications.length} {t("Logs")}</span>

@@ -4,7 +4,7 @@ import { auth } from "../../firebase/firebase";
 import {
   LayoutDashboard, Package, PackagePlus, PackageSearch, ClipboardList, Truck, Users, Wallet,
   FileText, BarChart3, Plug, LifeBuoy, Settings, User, LogOut, X, Boxes,
-  ShieldCheck, ShoppingBag, Globe, Activity,
+  ShieldCheck, ShoppingBag, Globe, Activity, UserPlus,
 } from "lucide-react";
 import { AppContext } from "../../context/AppContext";
 import { useLanguage } from "../../context/LanguageContext";
@@ -12,7 +12,7 @@ import { ADMIN_NAV_SECTIONS, BRAND_LOGO_URL, CLIENT_NAV_SECTIONS } from "../../l
 
 const ICONS = {
   LayoutDashboard, Package, PackagePlus, PackageSearch, ClipboardList, Truck, Users, Wallet,
-  FileText, BarChart3, Plug, LifeBuoy, Settings, User, Boxes, Activity,
+  FileText, BarChart3, Plug, LifeBuoy, Settings, User, Boxes, Activity, UserPlus,
 };
 
 export default function Sidebar({ page, setPage, open, setOpen, collapsed, setCollapsed }) {
@@ -39,10 +39,14 @@ export default function Sidebar({ page, setPage, open, setOpen, collapsed, setCo
     <>
       {open && <div className="fixed inset-0 bg-black/40 z-30 lg:hidden" onClick={() => setOpen(false)} />}
       <aside
-        className={`fixed z-40 lg:z-0 top-0 left-0 h-full w-[260px] text-white flex flex-col transition-transform duration-300 ${
+        className={`fixed z-40 lg:z-0 top-0 left-0 h-full w-[260px] text-white flex flex-col transition-transform duration-300 backdrop-blur-2xl ${
           open ? "translate-x-0" : "-translate-x-full"
         } ${collapsed ? "lg:-translate-x-full" : "lg:translate-x-0"}`}
-        style={{ background: `linear-gradient(180deg, ${NAVY} 0%, #081b36 100%)` }}
+        style={{
+          background: `linear-gradient(180deg, ${NAVY}E6 0%, #081b36F2 100%)`,
+          borderRight: "1px solid rgba(255,255,255,0.08)",
+          boxShadow: "inset -1px 0 0 rgba(255,255,255,0.05), 12px 0 40px -18px rgba(0,0,0,0.5)",
+        }}
       >
         {/* Brand + Close */}
         <div className="flex items-center gap-3 px-5 pt-5 pb-4">

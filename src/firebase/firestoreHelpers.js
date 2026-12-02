@@ -48,9 +48,9 @@ const defaultSettings = {
 
 const defaultProfile = {
   name: "Operations Admin",
-  email: "ops@flaxcouriers.com",
-  phone: "021-111-352-987",
-  address: "Shahrah-e-Faisal, Karachi",
+  email: "flaxcouriers@gmail.com",
+  phone: "+92 31-1234-8744 · +92 341-7901147",
+  address: "Office # 431/C, Tariq Road, PECHS Block # 2, Liberty Signal, Near Jama Masjid Al-Mamoor, Karachi",
   photoUrl: "",
 };
 

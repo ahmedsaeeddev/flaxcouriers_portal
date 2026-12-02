@@ -22,12 +22,20 @@ import PickupsPage from "./pages/PickupsPage";
 import PickupSheetPage from "./pages/PickupSheetPage";
 import ThirdPartyRidersPage from "./pages/ThirdPartyRidersPage";
 import DeliverySheetsPage from "./pages/DeliverySheetsPage";
+import DeliverySheetPreview from "./pages/DeliverySheetPreview";
 import CustomersPage from "./pages/CustomersPage";
 import CODPage from "./pages/CODPage";
 import Invoices from "./pages/Invoices";
 import Reports from "./pages/Reports";
 import ActivityLogsPage from "./pages/ActivityLogsPage";
 import ReturnSheetsPage from "./pages/ReturnSheetsPage";
+import WebsiteLayout from "./pages/website/WebsiteLayout";
+import HomePage from "./pages/website/HomePage";
+import AboutPage from "./pages/website/AboutPage";
+import ServicesPage from "./pages/website/ServicesPage";
+import ContactPage from "./pages/website/ContactPage";
+import SignupPage from "./pages/website/SignupPage";
+import SignupRequestsPage from "./pages/SignupRequestsPage";
 import ApiIntegration from "./pages/ApiIntegration";
 import SupportTickets from "./pages/SupportTickets";
 import SettingsPage from "./pages/SettingsPage";
@@ -50,6 +58,7 @@ const PAGE_PATHS = {
   track: "/track",
   pickups: "/pickups",
   customers: "/customers",
+  "signup-requests": "/signup-requests",
   cod: "/cod",
   invoices: "/invoices",
   reports: "/reports",
@@ -119,8 +128,8 @@ function PortalLayout() {
   }
 
   return (
-    <div className={dark ? "dark" : ""} style={{ fontFamily: "Inter, sans-serif" }}>
-      <div className={`min-h-screen flex ${dark ? "bg-[#081b36]" : "bg-[#F8F9FA]"}`}>
+    <div className={dark ? "dark" : ""} style={{ fontFamily: '"Mona Sans", "Inter", sans-serif' }}>
+      <div className="min-h-screen flex">
         <Sidebar page={page} setPage={go} open={open} setOpen={setOpen} collapsed={collapsed} setCollapsed={setCollapsed} />
         <div className={`flex-1 min-w-0 ${collapsed ? "" : "lg:pl-[260px]"}`}>
           <Topbar
@@ -178,9 +187,15 @@ export default function App() {
         path="/login"
         element={authed ? <Navigate to="/dashboard" replace /> : <LoginPage />}
       />
-      <Route element={authed ? <Outlet /> : <Navigate to="/login" replace />}>
+      <Route element={<WebsiteLayout authed={authed} />}>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/about" element={<AboutPage />} />
+        <Route path="/services" element={<ServicesPage />} />
+        <Route path="/contact" element={<ContactPage />} />
+        <Route path="/signup" element={<SignupPage />} />
+      </Route>
+      <Route element={authed ? <Outlet /> : <Navigate to="/" replace />}>
         <Route element={<PortalLayout />}>
-          <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard go={go} />} />
           <Route path="shipments" element={<ShipmentsPage go={go} />} />
           <Route path="shipments/create" element={<CreateShipment go={go} />} />
@@ -189,8 +204,14 @@ export default function App() {
             element={userRole === "client" ? <BulkBooking go={go} /> : <Navigate to="/shipments" replace />}
           />
           <Route path="track" element={<TrackShipment go={go} />} />
-          <Route path="area" element={<AreaPage go={go} />} />
-          <Route path="reasons" element={<ReasonsPage go={go} />} />
+          <Route
+            path="area"
+            element={userRole === "admin" ? <AreaPage go={go} /> : <Navigate to="/shipments" replace />}
+          />
+          <Route
+            path="reasons"
+            element={userRole === "admin" ? <ReasonsPage go={go} /> : <Navigate to="/shipments" replace />}
+          />
           <Route path="pickups" element={<PickupsPage go={go} />} />
           <Route
             path="pickup-sheet"
@@ -212,7 +233,18 @@ export default function App() {
             path="delivery-sheets/:sheetDocId"
             element={userRole === "admin" ? <DeliverySheetsPage go={go} initialMode="edit" /> : <Navigate to="/shipments" replace />}
           />
-          <Route path="customers" element={<CustomersPage go={go} />} />
+          <Route
+            path="delivery-sheets/preview/:sheetId"
+            element={userRole === "admin" ? <DeliverySheetPreview /> : <Navigate to="/shipments" replace />}
+          />
+          <Route
+            path="customers"
+            element={userRole === "admin" ? <CustomersPage go={go} /> : <Navigate to="/shipments" replace />}
+          />
+          <Route
+            path="signup-requests"
+            element={userRole === "admin" ? <SignupRequestsPage /> : <Navigate to="/shipments" replace />}
+          />
           <Route path="cod" element={<CODPage go={go} />} />
           <Route path="invoices" element={<Invoices go={go} />} />
           <Route
@@ -233,11 +265,14 @@ export default function App() {
             element={userRole === "admin" ? <ApiIntegration go={go} /> : <Navigate to="/shipments" replace />}
           />
           <Route path="support" element={<SupportTickets go={go} />} />
-          <Route path="settings" element={<SettingsPage go={go} />} />
+          <Route
+            path="settings"
+            element={userRole === "admin" ? <SettingsPage go={go} /> : <Navigate to="/profile" replace />}
+          />
           <Route path="profile" element={<ProfilePage go={go} />} />
         </Route>
       </Route>
-      <Route path="*" element={<Navigate to={authed ? "/dashboard" : "/login"} replace />} />
+      <Route path="*" element={<Navigate to={authed ? "/dashboard" : "/"} replace />} />
     </Routes>
   );
 }

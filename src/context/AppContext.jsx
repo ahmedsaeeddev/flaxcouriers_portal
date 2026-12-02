@@ -137,9 +137,9 @@ export function AppProvider({ children }) {
   });
   const [profile, setProfile] = useState({
     name: "Operations Admin",
-    email: "ops@flaxcouriers.com",
-    phone: "021-111-352-987",
-    address: "Shahrah-e-Faisal, Karachi",
+    email: "flaxcouriers@gmail.com",
+    phone: "+92 31-1234-8744 · +92 341-7901147",
+    address: "Office # 431/C, Tariq Road, PECHS Block # 2, Liberty Signal, Near Jama Masjid Al-Mamoor, Karachi",
     photoUrl: "",
   });
   // Persist role across page refreshes
@@ -993,7 +993,18 @@ export function AppProvider({ children }) {
       }
       const currentProgress = getShipmentProgress(shipment);
       const nextProgress = getShipmentStatusProgress(parcelStatus);
-      if (nextProgress !== null && nextProgress < currentProgress) {
+      // Re-attempts must be allowed: getShipmentProgress can stay high from a
+      // previous attempt's timeline/statusProgress even after the status was
+      // moved back. Only block parcels whose CURRENT status is final.
+      const FINAL_SHIPMENT_STATUSES = new Set([
+        "Delivered", "Return Delivered", "Returned to Shipper", "Returned",
+        "Self-Picked Up", "Exchange Delivered", "Shipment Closed", "Cancelled",
+      ]);
+      if (
+        nextProgress !== null &&
+        nextProgress < currentProgress &&
+        FINAL_SHIPMENT_STATUSES.has(shipment.status)
+      ) {
         throw new Error(`Parcel ${shipment.id} cannot be moved back to an earlier status.`);
       }
       return {
@@ -1730,6 +1741,8 @@ export function AppProvider({ children }) {
         netPayable: Number(invoiceData.netPayable) || 0,
         shipmentIds: Array.isArray(invoiceData.shipmentIds) ? invoiceData.shipmentIds : [],
         parcelSummary: invoiceData.parcelSummary || {},
+        periodFrom: invoiceData.periodFrom || "",
+        periodTo: invoiceData.periodTo || "",
       } : {}),
     };
     await addDoc(collection(db, "invoices"), newInvoice);

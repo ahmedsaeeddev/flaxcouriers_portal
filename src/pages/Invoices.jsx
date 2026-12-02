@@ -67,13 +67,32 @@ function ClientInvoices() {
   const [status, setStatus] = useState("Pending");
   const [success, setSuccess] = useState(false);
 
+  const senderNames = new Set(
+    (userShipments || [])
+      .map((shipment) => String(shipment.sender || "").trim().toLowerCase())
+      .filter(Boolean)
+  );
   const shippers = [...new Map(
     (customers || [])
-      .filter((customer) =>
-        customer.role === "client" ||
-        customer.role === "shipper" ||
-        Boolean(customer.accNum)
-      )
+      .filter((customer) => {
+        if (userRole === "client") {
+          if (!currentShipper) return false;
+          const key = getShipperKey(customer);
+          const selfKey = getShipperKey(currentShipper);
+          return key === selfKey ||
+            (customer.email && currentShipper.email &&
+             customer.email.toLowerCase() === currentShipper.email.toLowerCase());
+        }
+        if (
+          customer.role === "client" ||
+          customer.role === "shipper" ||
+          Boolean(customer.accNum)
+        ) return true;
+        return [customer.name, customer.company]
+          .map((name) => String(name || "").trim().toLowerCase())
+          .filter(Boolean)
+          .some((name) => senderNames.has(name));
+      })
       .map((shipper) => {
         const dedupeKey = String(
           shipper.accNum || shipper.email || shipper._docId || shipper.name || ""

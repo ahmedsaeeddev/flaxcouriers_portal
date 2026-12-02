@@ -6,6 +6,7 @@ import {
   Mail, Lock, Eye, EyeOff, ArrowRight, RefreshCcw,
   ShieldCheck, Sparkles, AlertCircle, Hash
 } from "lucide-react";
+import { Link } from "react-router-dom";
 import Button from "../components/ui/Button";
 import Field from "../components/ui/Field";
 import { BRAND_LOGO_URL, NAVY, YELLOW, inputCls } from "../lib/constants";
@@ -84,11 +85,11 @@ export default function LoginPage() {
       setLoading(false);
       const codes = {
         "auth/user-not-found":
-          "No account found. Defaults: admin@flaxcouriers.com / Admin@123  (open DevTools Console to see seeded credentials).",
+          "No account found. Check your account number or use your email.",
         "auth/wrong-password":
-          "Incorrect password. Default admin password: Admin@123",
+          "Incorrect password. Please try again.",
         "auth/invalid-credential":
-          "Incorrect email or password. Default admin: admin@flaxcouriers.com / Admin@123",
+          "Incorrect email or password. Please try again.",
         "auth/invalid-email":
           "Invalid email format.",
         "auth/too-many-requests":
@@ -99,7 +100,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen w-full flex" style={{ fontFamily: "Inter, sans-serif" }}>
+    <div className="min-h-screen w-full flex" style={{ fontFamily: '"Mona Sans", "Inter", sans-serif' }}>
 
       {/* ── LEFT PANEL ── */}
       <div
@@ -143,23 +144,8 @@ export default function LoginPage() {
           </p>
         </div>
 
-        {/* Footer badges */}
-        <div className="relative z-10 space-y-3">
-          <div className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center gap-3">
-            <ShieldCheck size={16} className="text-amber-400 shrink-0" />
-            <div>
-              <div className="text-[11px] font-bold text-white">Admin Access</div>
-              <div className="text-[10px] text-white/50">admin@flaxcouriers.com · pw: Admin@123</div>
-              <div className="text-[10px] text-white/50">ops@flaxcouriers.com · pw: Admin@123</div>
-            </div>
-          </div>
-          <div className="p-3 rounded-xl bg-white/5 border border-white/10 flex items-center gap-3">
-            <Hash size={16} className="text-emerald-400 shrink-0" />
-            <div>
-              <div className="text-[11px] font-bold text-white">Shipper Access</div>
-              <div className="text-[10px] text-white/50">Account # 575181 or demo@flaxcouriers.com · pw: Shipper@123</div>
-            </div>
-          </div>
+        {/* Footer */}
+        <div className="relative z-10">
           <div className="flex items-center gap-6 text-white/40 text-[11px] pt-2">
             <span className="flex items-center gap-1.5"><ShieldCheck size={13} /> Firebase Auth</span>
             <span className="flex items-center gap-1.5"><Sparkles size={13} /> Real-time Sync</span>
@@ -208,12 +194,9 @@ export default function LoginPage() {
                   required
                   autoComplete="username"
                   className={`${inputCls} pl-10`}
-                  placeholder="ops@flaxcouriers.com or 575181"
+                  placeholder="you@email.com or 575181"
                 />
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                Admin default: <span className="font-semibold text-[#0A2342]">admin@flaxcouriers.com / Admin@123</span> · Shipper demo: <span className="font-semibold text-[#0A2342]">575181 / Shipper@123</span>
-              </p>
             </Field>
 
             <Field label="Password">
@@ -244,7 +227,7 @@ export default function LoginPage() {
 
           <p className="text-center text-[12px] text-slate-400">
             Don't have an account?{" "}
-            <span className="font-semibold text-[#0A2342]">Contact ops@flaxcouriers.com</span>
+            <Link to="/signup" className="font-semibold text-[#0A2342] hover:text-[#F4C430] transition-colors">Request one here</Link>
           </p>
         </div>
       </div>

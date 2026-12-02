@@ -347,9 +347,9 @@ export const parseTimelineDate = (raw) => {
   return Number.isNaN(parsed) ? null : parsed;
 };
 
-// Sort tracking events oldest → newest. Events with a numeric `ts` sort by it;
+// Sort tracking events newest → oldest. Events with a numeric `ts` sort by it;
 // legacy events fall back to parsing their display date; unparseable/pending
-// entries keep their relative order at the end.
+// entries are treated as oldest and sink to the bottom.
 export const sortTimelineEvents = (events) => {
   if (!Array.isArray(events)) return [];
   return events
@@ -359,10 +359,13 @@ export const sortTimelineEvents = (events) => {
       time: Number.isFinite(event?.ts) ? event.ts : parseTimelineDate(event?.d),
     }))
     .sort((a, b) => {
-      const at = a.time ?? Number.MAX_SAFE_INTEGER;
-      const bt = b.time ?? Number.MAX_SAFE_INTEGER;
-      if (at !== bt) return at - bt;
-      return a.index - b.index;
+      const at = a.time;
+      const bt = b.time;
+      if (at == null && bt == null) return b.index - a.index;
+      if (at == null) return 1;
+      if (bt == null) return -1;
+      if (at !== bt) return bt - at;
+      return b.index - a.index;
     })
     .map((item) => item.event);
 };
@@ -413,8 +416,11 @@ export const statusStyle = (status) => {
   if (ACTIVE_SHIPMENT_STATUSES.includes(status) || status === "In Transit") {
     return "bg-amber-50 text-amber-700 ring-amber-200";
   }
-  if (["Pending", "Booked", "Confirmed", "Pickup Scheduled", "Pickup Assigned", "Pending Pickup"].includes(status)) {
+  if (["Pending", "Booked", "Confirmed", "Pickup Scheduled", "Pickup Assigned", "Pending Pickup", "Sent"].includes(status)) {
     return "bg-blue-50 text-blue-700 ring-blue-200";
+  }
+  if (["Paid"].includes(status)) {
+    return "bg-emerald-50 text-emerald-700 ring-emerald-200";
   }
   return "bg-slate-100 text-slate-600 ring-slate-200";
 };
@@ -449,6 +455,7 @@ export const ADMIN_NAV_SECTIONS = [
     section: "STORES / ACCOUNTS",
     items: [
       { id: "customers", label: "Shipper Directory & Accounts", icon: "Users" },
+      { id: "signup-requests", label: "Signup Requests", icon: "UserPlus" },
       { id: "cod", label: "COD Payout Approvals", icon: "Wallet" },
       { id: "invoices", label: "Merchant Invoices", icon: "FileText" },
     ],
@@ -480,9 +487,6 @@ export const CLIENT_NAV_SECTIONS = [
       { id: "shipments", label: "My Stores Orders", icon: "Package" },
       { id: "create", label: "+ Create Booking", icon: "PackagePlus" },
       { id: "bulk", label: "+ Bulk CSV Booking", icon: "Boxes" },
-      { id: "area", label: "Area", icon: "ClipboardList" },
-      { id: "reasons", label: "Reasons List", icon: "FileText" },
-      { id: "pickup-sheet", label: "Pickup Sheet", icon: "ClipboardList" },
       { id: "track", label: "Parcel Status Tracking", icon: "PackageSearch" },
       { id: "pickups", label: "Request Warehouse Pickup", icon: "Truck" },
     ],
@@ -500,7 +504,6 @@ export const CLIENT_NAV_SECTIONS = [
   {
     section: "SETTINGS",
     items: [
-      { id: "settings", label: "Store Preferences", icon: "Settings" },
       { id: "profile", label: "Shipper Profile", icon: "User" },
     ],
   },
@@ -516,6 +519,7 @@ export const PAGE_TITLES = {
   track: ["Track Shipment", "Live tracking & timeline"],
   pickups: ["Pickup Requests", "Driver pickup dispatches"],
   customers: ["Shippers & Merchants", "Manage shipper accounts & credentials"],
+  "signup-requests": ["Signup Requests", "Review shipper account applications"],
   cod: ["COD Management", "Cash-on-delivery collections and settlements"],
   invoices: ["Invoices", "Billing history and payment records"],
   reports: ["Reports Suite", "Export operational & load sheet PDFs"],
