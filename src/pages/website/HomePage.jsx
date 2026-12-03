@@ -1,8 +1,8 @@
-import React, { useContext } from "react";
-import { Link } from "react-router-dom";
+import React, { useContext, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowRight, Zap, Package, Banknote, Undo2, MapPin, Clock,
-  CheckCircle2, Truck, ShieldCheck, Headphones,
+  CheckCircle2, Truck, ShieldCheck, Headphones, PackageSearch,
 } from "lucide-react";
 import { AppContext } from "../../context/AppContext";
 
@@ -42,9 +42,17 @@ const STEPS = [
 
 export default function HomePage() {
   const { settings, shipments = [] } = useContext(AppContext) || {};
+  const navigate = useNavigate();
+  const [trackQuery, setTrackQuery] = useState("");
   const NAVY = settings?.primaryColor || "#0A2342";
   const YELLOW = settings?.accentColor || "#F4C430";
   const companyName = settings?.companyName || "Flax Couriers";
+
+  const handleTrackSubmit = (e) => {
+    e.preventDefault();
+    const q = trackQuery.trim();
+    navigate(q ? `/tracking?cn=${encodeURIComponent(q)}` : "/tracking");
+  };
 
   const stats = [
     { value: `${(shipments.length || 0).toLocaleString()}+`, label: "Parcels Delivered" },
@@ -88,6 +96,24 @@ export default function HomePage() {
                 Explore Services
               </Link>
             </div>
+
+            {/* Public tracking */}
+            <form onSubmit={handleTrackSubmit} className="mt-8 flex max-w-xl items-center gap-2 rounded-2xl bg-white/10 p-1.5 ring-1 ring-white/20 backdrop-blur">
+              <PackageSearch size={18} className="ml-3 shrink-0 text-white/60" />
+              <input
+                value={trackQuery}
+                onChange={(e) => setTrackQuery(e.target.value)}
+                placeholder="Track your parcel — enter CN or phone"
+                className="w-full bg-transparent py-2.5 text-sm text-white outline-none placeholder:text-white/45"
+              />
+              <button
+                type="submit"
+                className="shrink-0 rounded-xl px-5 py-2.5 text-[13px] font-bold shadow-lg transition hover:brightness-105"
+                style={{ background: YELLOW, color: NAVY }}
+              >
+                Track
+              </button>
+            </form>
             <div className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-[12px] font-medium text-white/55">
               {["Live Tracking", "COD Support", "API Integration", "Proof of Delivery"].map((f) => (
                 <span key={f} className="flex items-center gap-1.5">

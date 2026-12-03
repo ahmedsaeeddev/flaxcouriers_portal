@@ -155,10 +155,15 @@ export default function ShipmentsPage({ go }) {
 
   const shippersList = useMemo(() => {
     const list = new Set();
+    // Only include actual shippers (those with role or accNum), not receiver customers
     customers?.forEach((c) => {
-      if (c.company) list.add(c.company);
-      else if (c.name) list.add(c.name);
+      if (c.role === "client" || c.role === "shipper" || c.accNum) {
+        if (c.company) list.add(c.company);
+        else if (c.name) list.add(c.name);
+        if (c.accNum) list.add(String(c.accNum));
+      }
     });
+    // Also include unique senders from shipments (for backward compatibility)
     baseShipments.forEach((s) => {
       if (s.sender) list.add(s.sender);
       if (s.shipperAccNum) list.add(s.shipperAccNum);
@@ -235,8 +240,13 @@ export default function ShipmentsPage({ go }) {
   };
 
   const loadSheetShipments = useMemo(() => {
-    return getLoadSheetShipmentsInRange(loadSheetFromDate, loadSheetToDate, loadSheetShipper, loadSheetShipperSearch);
-  }, [baseShipments, loadSheetFromDate, loadSheetToDate, loadSheetShipper, loadSheetShipperSearch]);
+    return getLoadSheetShipmentsInRange(
+      loadSheetFromDate,
+      loadSheetToDate,
+      userRole === "admin" ? loadSheetShipper : "All",
+      userRole === "admin" ? loadSheetShipperSearch : ""
+    );
+  }, [baseShipments, loadSheetFromDate, loadSheetToDate, loadSheetShipper, loadSheetShipperSearch, userRole]);
 
   const selectedLoadSheetShipments = useMemo(() => {
     return loadSheetShipments.filter((s) => selectedLoadSheetIds.includes(s.id));
@@ -263,7 +273,12 @@ export default function ShipmentsPage({ go }) {
     const range = getQuickDateRange(presetId);
     setLoadSheetFromDate(range.from);
     setLoadSheetToDate(range.to);
-    const matching = getLoadSheetShipmentsInRange(range.from, range.to, loadSheetShipper, loadSheetShipperSearch);
+    const matching = getLoadSheetShipmentsInRange(
+      range.from,
+      range.to,
+      userRole === "admin" ? loadSheetShipper : "All",
+      userRole === "admin" ? loadSheetShipperSearch : ""
+    );
     setSelectedLoadSheetIds(matching.map((s) => s.id));
   };
 
@@ -273,7 +288,12 @@ export default function ShipmentsPage({ go }) {
     setLoadSheetToDate(todayRange.to);
     setLoadSheetShipper("All");
     setLoadSheetShipperSearch("");
-    const matching = getLoadSheetShipmentsInRange(todayRange.from, todayRange.to, "All", "");
+    const matching = getLoadSheetShipmentsInRange(
+      todayRange.from,
+      todayRange.to,
+      userRole === "admin" ? "All" : "All",
+      ""
+    );
     if (matching.length > 0) {
       setSelectedLoadSheetIds(matching.map((s) => s.id));
     } else {
@@ -285,6 +305,20 @@ export default function ShipmentsPage({ go }) {
   };
 
   // Synchronize selection when filters change inside modal
+  useEffect(() => {
+    const onFocusSearch = () => {
+      const el = document.getElementById("shipments-search");
+      if (el) { el.focus(); el.select?.(); }
+    };
+    const onNewBooking = () => setShowCreateModal(true);
+    window.addEventListener("fcs:focus-search", onFocusSearch);
+    window.addEventListener("fcs:new-booking", onNewBooking);
+    return () => {
+      window.removeEventListener("fcs:focus-search", onFocusSearch);
+      window.removeEventListener("fcs:new-booking", onNewBooking);
+    };
+  }, []);
+
   useEffect(() => {
     if (showLoadSheetModal) {
       setSelectedLoadSheetIds(loadSheetShipments.map((s) => s.id));
@@ -643,6 +677,7 @@ export default function ShipmentsPage({ go }) {
               <div className="relative">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
+                  id="shipments-search"
                   type="text"
                   value={searchValue}
                   onChange={(e) => setSearchValue(e.target.value)}
@@ -652,20 +687,22 @@ export default function ShipmentsPage({ go }) {
               </div>
             </div>
 
-            {/* Shipper Filter */}
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">{t("Shipper / Merchant")}</label>
-              <select
-                value={shipperFilter}
-                onChange={(e) => setShipperFilter(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none bg-white focus:border-[#F4C430]"
-              >
-                <option value="All">{t("All Shippers")}</option>
-                {shippersList.filter((s) => s !== "All").map((sh) => (
-                  <option key={sh} value={sh}>{sh}</option>
-                ))}
-              </select>
-            </div>
+            {/* Shipper Filter - Admin Only */}
+            {userRole === "admin" && (
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">{t("Shipper / Merchant")}</label>
+                <select
+                  value={shipperFilter}
+                  onChange={(e) => setShipperFilter(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none bg-white focus:border-[#F4C430]"
+                >
+                  <option value="All">{t("All Shippers")}</option>
+                  {shippersList.filter((s) => s !== "All").map((sh) => (
+                    <option key={sh} value={sh}>{sh}</option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Status Filter */}
             <div>
@@ -1401,52 +1438,54 @@ export default function ShipmentsPage({ go }) {
             </div>
 
             <div className="p-6 space-y-4 text-xs text-slate-800">
-              
-              {/* Shipper Selector & Search */}
-              <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                    <Store size={14} className="text-[#0A2342]" />
-                    <span>{t("Select / Search Shipper")}:</span>
-                  </label>
-                  {(loadSheetShipper !== "All" || loadSheetShipperSearch) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLoadSheetShipper("All");
-                        setLoadSheetShipperSearch("");
-                      }}
-                      className="text-[11px] text-blue-600 hover:underline font-semibold"
-                    >
-                      {t("Show All Shippers")}
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <select
-                      value={loadSheetShipper}
-                      onChange={(e) => setLoadSheetShipper(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl outline-none bg-white focus:border-[#F4C430] font-medium"
-                    >
-                      <option value="All">📦 {t("All Shippers / Merchants")}</option>
-                      {shippersList.filter((s) => s !== "All").map((sh) => (
-                        <option key={sh} value={sh}>{sh}</option>
-                      ))}
-                    </select>
+
+              {/* Shipper Selector & Search - Admin Only */}
+              {userRole === "admin" && (
+                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <Store size={14} className="text-[#0A2342]" />
+                      <span>{t("Select / Search Shipper")}:</span>
+                    </label>
+                    {(loadSheetShipper !== "All" || loadSheetShipperSearch) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLoadSheetShipper("All");
+                          setLoadSheetShipperSearch("");
+                        }}
+                        className="text-[11px] text-blue-600 hover:underline font-semibold"
+                      >
+                        {t("Show All Shippers")}
+                      </button>
+                    )}
                   </div>
-                  <div className="relative">
-                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={loadSheetShipperSearch}
-                      onChange={(e) => setLoadSheetShipperSearch(e.target.value)}
-                      placeholder={t("Filter by shipper name...")}
-                      className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none bg-white focus:border-[#F4C430]"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <select
+                        value={loadSheetShipper}
+                        onChange={(e) => setLoadSheetShipper(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl outline-none bg-white focus:border-[#F4C430] font-medium"
+                      >
+                        <option value="All">📦 {t("All Shippers / Merchants")}</option>
+                        {shippersList.filter((s) => s !== "All").map((sh) => (
+                          <option key={sh} value={sh}>{sh}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="relative">
+                      <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={loadSheetShipperSearch}
+                        onChange={(e) => setLoadSheetShipperSearch(e.target.value)}
+                        placeholder={t("Filter by shipper name...")}
+                        className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl outline-none bg-white focus:border-[#F4C430]"
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Quick Date Range Buttons */}
               <div>

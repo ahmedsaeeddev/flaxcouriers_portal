@@ -7,6 +7,7 @@ import {
   ShieldCheck, ShoppingBag, Globe, Activity, UserPlus,
 } from "lucide-react";
 import { AppContext } from "../../context/AppContext";
+import { ACTIVE_SHIPMENT_STATUSES, FAILED_DELIVERY_STATUSES, RETURN_SHIPMENT_STATUSES } from "../../lib/constants";
 import { useLanguage } from "../../context/LanguageContext";
 import { ADMIN_NAV_SECTIONS, BRAND_LOGO_URL, CLIENT_NAV_SECTIONS } from "../../lib/constants";
 
@@ -16,8 +17,22 @@ const ICONS = {
 };
 
 export default function Sidebar({ page, setPage, open, setOpen, collapsed, setCollapsed }) {
-  const { settings, userRole, setUserRole } = useContext(AppContext);
+  const { settings, userRole, setUserRole, shipments = [], invoices = [], signupRequests = [] } = useContext(AppContext);
   const { language, toggleLanguage, t } = useLanguage();
+
+  // Alert counts for nav badges
+  const failedCount = shipments.filter((s) => FAILED_DELIVERY_STATUSES.includes(s.status)).length;
+  const overdueCount = invoices.filter((inv) => {
+    if (!inv.dueDate || inv.status === "Paid" || inv.status === "Cancelled") return false;
+    const due = new Date(inv.dueDate);
+    return !isNaN(due) && due < new Date(new Date().toDateString());
+  }).length;
+  const pendingSignupCount = (signupRequests || []).filter((r) => r.status === "Pending" || !r.status).length;
+  const badgeCounts = {
+    shipments: failedCount,
+    invoices: overdueCount,
+    "signup-requests": pendingSignupCount,
+  };
   const NAVY   = settings.primaryColor || "#0A2342";
   const YELLOW = settings.accentColor  || "#F4C430";
   const logoUrl = settings.logoUrl || BRAND_LOGO_URL;
@@ -116,7 +131,12 @@ export default function Sidebar({ page, setPage, open, setOpen, collapsed, setCo
                   >
                     {active && <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full" style={{ background: YELLOW }} />}
                     <Icon size={16} strokeWidth={2} className={active ? "" : "opacity-80"} style={active ? { color: YELLOW } : {}} />
-                    {t(item.label)}
+                    <span className="truncate">{t(item.label)}</span>
+                    {badgeCounts[item.id] > 0 && (
+                      <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold grid place-items-center shrink-0">
+                        {badgeCounts[item.id]}
+                      </span>
+                    )}
                   </button>
                 );
               })}

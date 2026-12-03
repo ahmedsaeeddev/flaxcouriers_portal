@@ -134,7 +134,20 @@ export function AppProvider({ children }) {
       codFeePercent: 1.5,
       codFeeMin: 30,
     },
+    // Finance settings
+    fuelSurchargePercent: 5,
+    packagingFee: 10,
+    declaredValueFeePercent: 0.5,
+    taxRate: 0,
+    defaultPaymentTerms: 15,
   });
+  const [rateCards, setRateCards] = useState([]);
+  const [shipmentCharges, setShipmentCharges] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [creditNotes, setCreditNotes] = useState([]);
+  const [debitNotes, setDebitNotes] = useState([]);
+  const [codSettlements, setCodSettlements] = useState([]);
+  const [riderSettlements, setRiderSettlements] = useState([]);
   const [profile, setProfile] = useState({
     name: "Operations Admin",
     email: "flaxcouriers@gmail.com",
@@ -359,6 +372,77 @@ export function AppProvider({ children }) {
             onError
           )
         );
+
+        // Finance collections
+        unsubs.push(
+          onSnapshot(
+            collection(db, "rateCards"),
+            (snap) => {
+              setRateCards(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            collection(db, "shipmentCharges"),
+            (snap) => {
+              setShipmentCharges(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            collection(db, "payments"),
+            (snap) => {
+              setPayments(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            collection(db, "creditNotes"),
+            (snap) => {
+              setCreditNotes(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            collection(db, "debitNotes"),
+            (snap) => {
+              setDebitNotes(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            collection(db, "codSettlements"),
+            (snap) => {
+              setCodSettlements(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            collection(db, "riderSettlements"),
+            (snap) => {
+              setRiderSettlements(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
       } catch (e) {
         console.error("Firestore Init Error:", e);
       }
@@ -497,6 +581,20 @@ export function AppProvider({ children }) {
     };
 
     await addDoc(collection(db, "shipments"), newShipment);
+
+    // Calculate and store shipment charges
+    try {
+      const charges = await calculateShipmentCharges({
+        weight: newShipment.weight,
+        city: newShipment.city,
+        serviceType: newShipment.serviceType,
+        codAmount: shipmentData.codAmount || 0,
+      });
+      await createShipmentCharge(newShipment.id, charges);
+    } catch (error) {
+      console.error("Charge calculation error:", error);
+    }
+
     await addNotification(`New shipment created: ${binding.id} for ${newShipment.cust}`);
     await logActivity({
       actionType: "CREATE",
@@ -1725,11 +1823,30 @@ export function AppProvider({ children }) {
   const generateInvoice = async (invoiceData) => {
     const id = "INV-" + Math.floor(8800 + Math.random() * 1199);
     const amountVal = parseFloat(invoiceData.amount) || 0;
+
+    // Get charges for all shipments in this invoice
+    let totalCharges = 0;
+    let chargeBreakdown = [];
+    if (invoiceData.shipmentIds && Array.isArray(invoiceData.shipmentIds)) {
+      const relevantCharges = shipmentCharges.filter((sc) =>
+        invoiceData.shipmentIds.includes(sc.shipmentId)
+      );
+      relevantCharges.forEach((charge) => {
+        totalCharges += charge.total || 0;
+        chargeBreakdown.push({
+          shipmentId: charge.shipmentId,
+          total: charge.total,
+          lineItems: charge.lineItems,
+        });
+      });
+    }
+
     const newInvoice = {
       id,
       cust: invoiceData.cust,
       amount: `Rs ${amountVal.toLocaleString()}`,
-      status: invoiceData.status || "Pending",
+      status: invoiceData.status || "Draft",
+      approvalStatus: "Draft",
       date: getFormattedDate(),
       ...(invoiceData.shipperId ? {
         shipperId: invoiceData.shipperId,
@@ -1743,6 +1860,11 @@ export function AppProvider({ children }) {
         parcelSummary: invoiceData.parcelSummary || {},
         periodFrom: invoiceData.periodFrom || "",
         periodTo: invoiceData.periodTo || "",
+        // Finance fields
+        totalCharges,
+        chargeBreakdown,
+        paymentTerms: settings.defaultPaymentTerms || 15,
+        dueDate: new Date(Date.now() + (settings.defaultPaymentTerms || 15) * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
       } : {}),
     };
     await addDoc(collection(db, "invoices"), newInvoice);
@@ -1771,6 +1893,46 @@ export function AppProvider({ children }) {
     });
   };
 
+  const approveInvoice = async (id) => {
+    const invoice = invoices.find((i) => i.id === id);
+    if (!invoice || !invoice._docId) return;
+    await updateDoc(doc(db, "invoices", invoice._docId), {
+      approvalStatus: "Approved",
+      approvedBy: currentUser?.email || "admin",
+      approvedAt: Date.now(),
+      status: "Posted",
+    });
+    await addNotification(`Invoice ${id} approved and posted`);
+    await logActivity({
+      actionType: "APPROVE",
+      objectType: "Invoice",
+      objectId: id,
+      objectRepr: id,
+      details: { approvedBy: currentUser?.email },
+    });
+  };
+
+  const issueInvoice = async (id) => {
+    const invoice = invoices.find((i) => i.id === id);
+    if (!invoice || !invoice._docId) return;
+    if (invoice.approvalStatus !== "Approved") {
+      throw new Error("Invoice must be approved before issuing");
+    }
+    await updateDoc(doc(db, "invoices", invoice._docId), {
+      status: "Issued",
+      issuedAt: Date.now(),
+      issuedBy: currentUser?.email || "admin",
+    });
+    await addNotification(`Invoice ${id} issued`);
+    await logActivity({
+      actionType: "ISSUE",
+      objectType: "Invoice",
+      objectId: id,
+      objectRepr: id,
+      details: { issuedBy: currentUser?.email },
+    });
+  };
+
   const deleteInvoice = async (id) => {
     const invoice = invoices.find((i) => i.id === id);
     if (invoice && invoice._docId) {
@@ -1785,7 +1947,366 @@ export function AppProvider({ children }) {
     }
   };
 
-  // ── 5. TICKETS MUTATIONS ──────────────────────────────────────────────────
+  // ── 5. FINANCE MUTATIONS ──────────────────────────────────────────────────
+
+  // Rate Cards
+  const addRateCard = async (rateCardData) => {
+    const newRateCard = {
+      name: rateCardData.name,
+      zone: rateCardData.zone,
+      minWeight: parseFloat(rateCardData.minWeight) || 0,
+      maxWeight: parseFloat(rateCardData.maxWeight) || 999,
+      serviceType: rateCardData.serviceType,
+      baseRate: parseFloat(rateCardData.baseRate) || 0,
+      weightPerKgRate: parseFloat(rateCardData.weightPerKgRate) || 0,
+      codFeePercent: parseFloat(rateCardData.codFeePercent) || 0,
+      codFeeMin: parseFloat(rateCardData.codFeeMin) || 0,
+      returnCharge: parseFloat(rateCardData.returnCharge) || 0,
+      reattemptCharge: parseFloat(rateCardData.reattemptCharge) || 0,
+      active: rateCardData.active !== false,
+      createdAt: Date.now(),
+    };
+    await addDoc(collection(db, "rateCards"), newRateCard);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "RateCard",
+      objectId: newRateCard.name,
+      objectRepr: newRateCard.name,
+      details: newRateCard,
+    });
+    return newRateCard;
+  };
+
+  const updateRateCard = async (docId, updatedData) => {
+    await updateDoc(doc(db, "rateCards", docId), updatedData);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "RateCard",
+      objectId: docId,
+      objectRepr: updatedData.name || docId,
+      details: { fields: Object.keys(updatedData) },
+    });
+  };
+
+  const deleteRateCard = async (docId) => {
+    await deleteDoc(doc(db, "rateCards", docId));
+    await logActivity({
+      actionType: "DELETE",
+      objectType: "RateCard",
+      objectId: docId,
+      objectRepr: docId,
+    });
+  };
+
+  // Calculate shipment charges
+  const calculateShipmentCharges = async (shipmentData) => {
+    const { weight, city, serviceType, codAmount } = shipmentData;
+    const weightNum = parseFloat(weight) || 0;
+    const codNum = parseFloat(codAmount) || 0;
+
+    // Find matching rate card
+    const matchingRateCards = rateCards.filter((rc) => {
+      if (!rc.active) return false;
+      if (rc.zone && rc.zone.toLowerCase() !== city.toLowerCase()) return false;
+      if (rc.serviceType && rc.serviceType !== serviceType) return false;
+      if (weightNum < rc.minWeight || weightNum > rc.maxWeight) return false;
+      return true;
+    });
+
+    const rateCard = matchingRateCards[0] || rateCards.find((rc) => rc.active) || null;
+
+    if (!rateCard) {
+      // Use settings default rates
+      const baseRate = settings.rates?.expressOvernightKarachi || 200;
+      const weightSurcharge = weightNum > 1 ? (weightNum - 1) * (settings.rates?.weightPerKgSurcharge || 60) : 0;
+      const baseFreight = baseRate + weightSurcharge;
+      const fuelSurcharge = (baseFreight * (settings.fuelSurchargePercent || 5)) / 100;
+      const packagingFee = settings.packagingFee || 10;
+      const codFee = codNum > 0 ? Math.max(codNum * ((rateCard?.codFeePercent || settings.rates?.codFeePercent || 1.5) / 100), rateCard?.codFeeMin || settings.rates?.codFeeMin || 30) : 0;
+      const tax = ((baseFreight + fuelSurcharge + packagingFee + codFee) * (settings.taxRate || 0)) / 100;
+      const total = baseFreight + fuelSurcharge + packagingFee + codFee + tax;
+
+      return {
+        baseFreight,
+        fuelSurcharge,
+        packagingFee,
+        codFee,
+        tax,
+        total,
+        rateCardId: null,
+        lineItems: [
+          { type: "Base Freight", amount: baseFreight },
+          { type: "Fuel Surcharge", amount: fuelSurcharge },
+          { type: "Packaging Fee", amount: packagingFee },
+          { type: "COD Fee", amount: codFee },
+          { type: "Tax", amount: tax },
+        ],
+      };
+    }
+
+    // Use rate card
+    const baseFreight = rateCard.baseRate + (weightNum > rateCard.minWeight ? (weightNum - rateCard.minWeight) * rateCard.weightPerKgRate : 0);
+    const fuelSurcharge = (baseFreight * (settings.fuelSurchargePercent || 5)) / 100;
+    const packagingFee = settings.packagingFee || 10;
+    const codFee = codNum > 0 ? Math.max(codNum * ((rateCard.codFeePercent || settings.rates?.codFeePercent || 1.5) / 100), rateCard.codFeeMin || settings.rates?.codFeeMin || 30) : 0;
+    const tax = ((baseFreight + fuelSurcharge + packagingFee + codFee) * (settings.taxRate || 0)) / 100;
+    const total = baseFreight + fuelSurcharge + packagingFee + codFee + tax;
+
+    return {
+      baseFreight,
+      fuelSurcharge,
+      packagingFee,
+      codFee,
+      tax,
+      total,
+      rateCardId: rateCard._docId,
+      lineItems: [
+        { type: "Base Freight", amount: baseFreight },
+        { type: "Fuel Surcharge", amount: fuelSurcharge },
+        { type: "Packaging Fee", amount: packagingFee },
+        { type: "COD Fee", amount: codFee },
+        { type: "Tax", amount: tax },
+      ],
+    };
+  };
+
+  // Create shipment charge record
+  const createShipmentCharge = async (shipmentId, chargeData) => {
+    const newCharge = {
+      shipmentId,
+      ...chargeData,
+      createdAt: Date.now(),
+      status: "Calculated",
+    };
+    await addDoc(collection(db, "shipmentCharges"), newCharge);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "ShipmentCharge",
+      objectId: shipmentId,
+      objectRepr: shipmentId,
+      details: chargeData,
+    });
+    return newCharge;
+  };
+
+  // Update shipment charge
+  const updateShipmentCharge = async (docId, updatedData) => {
+    await updateDoc(doc(db, "shipmentCharges", docId), updatedData);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "ShipmentCharge",
+      objectId: docId,
+      objectRepr: docId,
+      details: { fields: Object.keys(updatedData) },
+    });
+  };
+
+  // Payments
+  const addPayment = async (paymentData) => {
+    const newPayment = {
+      id: "PAY-" + Math.floor(1000 + Math.random() * 8999),
+      customerId: paymentData.customerId,
+      customerName: paymentData.customerName,
+      amount: parseFloat(paymentData.amount) || 0,
+      paymentMethod: paymentData.paymentMethod || "Bank Transfer",
+      paymentDate: paymentData.paymentDate || new Date().toISOString().split("T")[0],
+      reference: paymentData.reference || "",
+      invoiceAllocations: paymentData.invoiceAllocations || [],
+      status: "Posted",
+      createdAt: Date.now(),
+    };
+    await addDoc(collection(db, "payments"), newPayment);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "Payment",
+      objectId: newPayment.id,
+      objectRepr: newPayment.id,
+      details: newPayment,
+    });
+    return newPayment;
+  };
+
+  // Credit Notes
+  const addCreditNote = async (creditNoteData) => {
+    const newCreditNote = {
+      id: "CN-" + Math.floor(1000 + Math.random() * 8999),
+      invoiceId: creditNoteData.invoiceId,
+      customerId: creditNoteData.customerId,
+      customerName: creditNoteData.customerName,
+      amount: parseFloat(creditNoteData.amount) || 0,
+      reason: creditNoteData.reason,
+      status: "Draft",
+      createdAt: Date.now(),
+      createdBy: currentUser?.email || "admin",
+    };
+    await addDoc(collection(db, "creditNotes"), newCreditNote);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "CreditNote",
+      objectId: newCreditNote.id,
+      objectRepr: newCreditNote.id,
+      details: newCreditNote,
+    });
+    return newCreditNote;
+  };
+
+  // Debit Notes
+  const addDebitNote = async (debitNoteData) => {
+    const newDebitNote = {
+      id: "DN-" + Math.floor(1000 + Math.random() * 8999),
+      invoiceId: debitNoteData.invoiceId,
+      customerId: debitNoteData.customerId,
+      customerName: debitNoteData.customerName,
+      amount: parseFloat(debitNoteData.amount) || 0,
+      reason: debitNoteData.reason,
+      status: "Draft",
+      createdAt: Date.now(),
+      createdBy: currentUser?.email || "admin",
+    };
+    await addDoc(collection(db, "debitNotes"), newDebitNote);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "DebitNote",
+      objectId: newDebitNote.id,
+      objectRepr: newDebitNote.id,
+      details: newDebitNote,
+    });
+    return newDebitNote;
+  };
+
+  // COD Settlements
+  const createCodSettlement = async (settlementData) => {
+    const newSettlement = {
+      id: "COD-" + Math.floor(1000 + Math.random() * 8999),
+      shipperId: settlementData.shipperId,
+      shipperName: settlementData.shipperName,
+      periodFrom: settlementData.periodFrom,
+      periodTo: settlementData.periodTo,
+      totalCOD: parseFloat(settlementData.totalCOD) || 0,
+      totalCharges: parseFloat(settlementData.totalCharges) || 0,
+      netPayable: parseFloat(settlementData.netPayable) || 0,
+      shipmentCount: settlementData.shipmentCount || 0,
+      status: "Pending",
+      createdAt: Date.now(),
+      createdBy: currentUser?.email || "admin",
+    };
+    await addDoc(collection(db, "codSettlements"), newSettlement);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "CODSettlement",
+      objectId: newSettlement.id,
+      objectRepr: newSettlement.id,
+      details: newSettlement,
+    });
+    return newSettlement;
+  };
+
+  const updateCodSettlement = async (docId, updatedData) => {
+    await updateDoc(doc(db, "codSettlements", docId), updatedData);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "CODSettlement",
+      objectId: docId,
+      objectRepr: docId,
+      details: { fields: Object.keys(updatedData) },
+    });
+  };
+
+  // ── Credit / Debit Note status updates ────────────────────────────────────
+  const updateCreditNoteStatus = async (docId, status) => {
+    await updateDoc(doc(db, "creditNotes", docId), { status });
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "CreditNote",
+      objectId: docId,
+      objectRepr: docId,
+      details: { status },
+    });
+  };
+
+  const updateDebitNoteStatus = async (docId, status) => {
+    await updateDoc(doc(db, "debitNotes", docId), { status });
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "DebitNote",
+      objectId: docId,
+      objectRepr: docId,
+      details: { status },
+    });
+  };
+
+  // ── Manual timeline event (admin adds a tracking update without status change) ──
+  const addTimelineEvent = async (shipmentId, { title, note = "" } = {}) => {
+    if (userRole !== "admin") {
+      throw new Error("Only an admin can add tracking events.");
+    }
+    const shipment = shipments.find((s) => s.id === shipmentId) ||
+      findShipmentByTrackingId(shipments, shipmentId);
+    if (!shipment || !shipment._docId) {
+      throw new Error(`Shipment ${shipmentId} could not be found.`);
+    }
+    const nowStr = `${getFormattedDate()}, ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    const event = {
+      t: title || "Tracking Update",
+      d: nowStr,
+      done: true,
+      note: note || "",
+      ts: Date.now(),
+      manual: true,
+    };
+    const timeline = [...(Array.isArray(shipment.timeline) ? shipment.timeline : []), event];
+    await updateDoc(doc(db, "shipments", shipment._docId), { timeline });
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Shipment",
+      objectId: shipment.id,
+      objectRepr: shipment.id,
+      details: { timelineEvent: event },
+    });
+    return event;
+  };
+
+  // ── Rider Cash Settlements ────────────────────────────────────────────────
+  const createRiderSettlement = async (settlementData) => {
+    const newSettlement = {
+      id: "RS-" + Math.floor(1000 + Math.random() * 8999),
+      riderName: settlementData.riderName,
+      riderPhone: settlementData.riderPhone || "",
+      date: settlementData.date || getFormattedDate(),
+      expectedCOD: parseFloat(settlementData.expectedCOD) || 0,
+      submittedCash: parseFloat(settlementData.submittedCash) || 0,
+      shortage: parseFloat(settlementData.shortage) || 0,
+      parcelCount: settlementData.parcelCount || 0,
+      shipmentIds: settlementData.shipmentIds || [],
+      status: "Pending",
+      depositRef: settlementData.depositRef || "",
+      notes: settlementData.notes || "",
+      createdAt: Date.now(),
+      createdBy: currentUser?.email || "admin",
+    };
+    await addDoc(collection(db, "riderSettlements"), newSettlement);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "RiderSettlement",
+      objectId: newSettlement.id,
+      objectRepr: newSettlement.id,
+      details: newSettlement,
+    });
+    return newSettlement;
+  };
+
+  const updateRiderSettlement = async (docId, updatedData) => {
+    await updateDoc(doc(db, "riderSettlements", docId), updatedData);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "RiderSettlement",
+      objectId: docId,
+      objectRepr: docId,
+      details: { fields: Object.keys(updatedData) },
+    });
+  };
+
+  // ── 6. TICKETS MUTATIONS ──────────────────────────────────────────────────
 
   const addTicket = async (ticketData) => {
     const id = "TCK-" + Math.floor(400 + Math.random() * 99);
@@ -1999,6 +2520,14 @@ export function AppProvider({ children }) {
         userRole,
         setUserRole,
         firestoreError,
+        // Finance State
+        rateCards,
+        shipmentCharges,
+        payments,
+        creditNotes,
+        debitNotes,
+        codSettlements,
+        riderSettlements,
         // Mutations
         addNotification,
         logActivity,
@@ -2029,6 +2558,25 @@ export function AppProvider({ children }) {
         generateInvoice,
         updateInvoiceStatus,
         deleteInvoice,
+        approveInvoice,
+        issueInvoice,
+        // Finance Mutations
+        addRateCard,
+        updateRateCard,
+        deleteRateCard,
+        calculateShipmentCharges,
+        createShipmentCharge,
+        updateShipmentCharge,
+        addPayment,
+        addCreditNote,
+        addDebitNote,
+        updateCreditNoteStatus,
+        updateDebitNoteStatus,
+        addTimelineEvent,
+        createRiderSettlement,
+        updateRiderSettlement,
+        createCodSettlement,
+        updateCodSettlement,
         addTicket,
         updateTicketStatus,
         updateSettings,

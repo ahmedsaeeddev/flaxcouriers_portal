@@ -2,7 +2,7 @@ import React, { useContext, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Menu, X, Phone, Mail, MapPin, Facebook, Instagram, Linkedin,
-  ArrowRight, ShieldCheck, Truck,
+  ArrowRight, ShieldCheck, Truck, Moon, Sun,
 } from "lucide-react";
 import { AppContext } from "../../context/AppContext";
 import { BRAND_LOGO_URL } from "../../lib/constants";
@@ -11,6 +11,7 @@ const NAV_LINKS = [
   { to: "/", label: "Home" },
   { to: "/about", label: "About Us" },
   { to: "/services", label: "Services" },
+  { to: "/tracking", label: "Track Parcel" },
   { to: "/contact", label: "Contact" },
 ];
 
@@ -18,6 +19,13 @@ export default function WebsiteLayout({ authed = false }) {
   const { settings, profile } = useContext(AppContext) || {};
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [dark, setDark] = useState(() => localStorage.getItem("fcs_website_dark") === "1");
+  const toggleDark = () => {
+    setDark((d) => {
+      localStorage.setItem("fcs_website_dark", d ? "0" : "1");
+      return !d;
+    });
+  };
 
   const NAVY = settings?.primaryColor || "#0A2342";
   const YELLOW = settings?.accentColor || "#F4C430";
@@ -25,7 +33,7 @@ export default function WebsiteLayout({ authed = false }) {
   const companyName = settings?.companyName || "Flax Couriers";
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F9FA]">
+    <div className={`min-h-screen flex flex-col ${dark ? "website-dark" : ""} bg-[#F8F9FA]`}>
       {/* ── Navbar ── */}
       <header className="sticky top-0 z-50 border-b border-white/10 backdrop-blur-2xl" style={{ background: `${NAVY}F2` }}>
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
@@ -59,6 +67,13 @@ export default function WebsiteLayout({ authed = false }) {
           </nav>
 
           <div className="hidden items-center gap-3 md:flex">
+            <button
+              onClick={toggleDark}
+              aria-label="Toggle dark mode"
+              className="w-9 h-9 rounded-xl grid place-items-center text-white/70 hover:text-white hover:bg-white/10 ring-1 ring-white/20 transition"
+            >
+              {dark ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
             {authed ? (
               <button
                 onClick={() => navigate("/dashboard")}
@@ -177,6 +192,7 @@ export default function WebsiteLayout({ authed = false }) {
                   <Link to={link.to} className="transition hover:text-white">{link.label}</Link>
                 </li>
               ))}
+              <li><Link to="/tracking" className="transition hover:text-white">Track Your Parcel</Link></li>
               <li><Link to="/login" className="transition hover:text-white">Client Login</Link></li>
             </ul>
           </div>

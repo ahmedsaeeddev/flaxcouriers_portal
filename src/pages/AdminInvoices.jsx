@@ -48,21 +48,13 @@ function getShipmentDateKey(shipment) {
   return date && !Number.isNaN(date.getTime()) ? getLocalDateKey(date) : null;
 }
 
-// Shippers are customers with an account (#accNum / role) — but older records
-// may lack those fields, so also include any customer that appears as a
-// shipment sender.
+// Shippers are customers with an account (#accNum / role) — do NOT include
+// receiver customers created per-shipment, even if their name appears as a sender.
 function buildShipperList(customers, shipments) {
-  const senderNames = new Set(
-    (shipments || [])
-      .map((shipment) => String(shipment.sender || "").trim().toLowerCase())
-      .filter(Boolean)
-  );
   const list = (customers || []).filter((customer) => {
+    // Only actual shippers have a role or account number
     if (customer.role === "client" || customer.role === "shipper" || customer.accNum) return true;
-    return [customer.name, customer.company]
-      .map((name) => String(name || "").trim().toLowerCase())
-      .filter(Boolean)
-      .some((name) => senderNames.has(name));
+    return false;
   });
   return [...new Map(
     list.map((shipper) => [
@@ -216,6 +208,10 @@ const INVOICE_NEXT_ACTIONS = {
   Cancelled: [
     { label: "Reinstate", to: "Pending" },
   ],
+  Paid: [
+    { label: "Reopen", to: "Pending" },
+    { label: "Cancel", to: "Cancelled", icon: XCircle, danger: true },
+  ],
 };
 
 function InvoiceHistory({ invoices, settings, shipperId, onUpdateStatus }) {
@@ -225,7 +221,8 @@ function InvoiceHistory({ invoices, settings, shipperId, onUpdateStatus }) {
   const updateStatus = onUpdateStatus || ctxUpdateInvoiceStatus;
   const handleStatus = async (invoice, to) => {
     if (!updateStatus) return;
-    const label = INVOICE_NEXT_ACTIONS[invoice.status || "Pending"]?.find((a) => a.to === to)?.label || to;
+    const actions = INVOICE_NEXT_ACTIONS[invoice.status || "Pending"] || INVOICE_NEXT_ACTIONS.Pending;
+    const label = actions.find((a) => a.to === to)?.label || to;
     if (to === "Cancelled" && !window.confirm(`Cancel invoice ${invoice.id}?`)) return;
     try {
       await updateStatus(invoice.id, to);
@@ -253,7 +250,7 @@ function InvoiceHistory({ invoices, settings, shipperId, onUpdateStatus }) {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {history.map((invoice) => {
-              const actions = INVOICE_NEXT_ACTIONS[invoice.status || "Pending"] || [];
+              const actions = INVOICE_NEXT_ACTIONS[invoice.status || "Pending"] || INVOICE_NEXT_ACTIONS.Pending;
               return (
                 <tr key={invoice._docId || invoice.id}>
                   <td className="px-5 py-3.5 font-medium text-[#0A2342]">{invoice.id}</td>

@@ -42,12 +42,12 @@ export default function CreateBookingModal({ isOpen, onClose }) {
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
 
-  // Initialize CN & default shipper on open
+  // Initialize CN on open
   useEffect(() => {
     if (isOpen) {
       const generatedCn = "FLX" + Math.floor(10000000 + Math.random() * 89999999);
       setCn(generatedCn);
-      setApiTrackingNo(generatedCn);
+      setApiTrackingNo("");
       setSuccess(false);
 
       if (currentShipper) {

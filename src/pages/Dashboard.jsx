@@ -199,15 +199,37 @@ export default function Dashboard({ go }) {
                     <stop offset="5%" stopColor={YELLOW} stopOpacity={0.8} />
                     <stop offset="95%" stopColor={YELLOW} stopOpacity={0} />
                   </linearGradient>
+                  <linearGradient id="colorDelivered" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#16A34A" stopOpacity={0.7} />
+                    <stop offset="95%" stopColor="#16A34A" stopOpacity={0} />
+                  </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                <XAxis dataKey="month" stroke="#94A3B8" fontSize={12} tickLine={false} />
-                <YAxis stroke="#94A3B8" fontSize={12} tickLine={false} />
+                <XAxis dataKey="m" stroke="#94A3B8" fontSize={12} tickLine={false} />
+                <YAxis stroke="#94A3B8" fontSize={12} tickLine={false} allowDecimals={false} />
                 <Tooltip />
-                <Area type="monotone" dataKey="count" stroke={YELLOW} fillOpacity={1} fill="url(#colorCount)" strokeWidth={2.5} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Area type="monotone" dataKey="shipments" name="Bookings" stroke={YELLOW} fillOpacity={1} fill="url(#colorCount)" strokeWidth={2.5} />
+                <Area type="monotone" dataKey="delivered" name="Delivered" stroke="#16A34A" fillOpacity={1} fill="url(#colorDelivered)" strokeWidth={2} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
+          {userRole === "admin" && chartData.revenueData?.some((d) => d.revenue > 0) && (
+            <div className="mt-4 pt-4 border-t border-slate-100">
+              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">Est. Revenue (Rs 000s)</p>
+              <div className="h-36">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={chartData.revenueData}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                    <XAxis dataKey="m" stroke="#94A3B8" fontSize={11} tickLine={false} />
+                    <YAxis stroke="#94A3B8" fontSize={11} tickLine={false} />
+                    <Tooltip formatter={(v) => [`Rs ${v}k`, "Revenue"]} />
+                    <Line type="monotone" dataKey="revenue" stroke={NAVY} strokeWidth={2.5} dot={{ r: 3, fill: NAVY }} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
         </Card>
 
         <Card className="p-6">

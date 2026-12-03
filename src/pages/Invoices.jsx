@@ -44,6 +44,21 @@ function getShipperKey(shipper) {
   return String(shipper._docId || shipper.accNum || shipper.email || shipper.name || "");
 }
 
+function invoiceBelongsToShipper(invoice, shipper) {
+  if (!invoice || !shipper) return false;
+  const selfKey = getShipperKey(shipper);
+  if (invoice.shipperId && selfKey && invoice.shipperId === selfKey) return true;
+  const invAcc = String(invoice.shipperAccount || "").trim();
+  const selfAcc = String(shipper.accNum || "").trim();
+  if (invAcc && selfAcc && invAcc === selfAcc) return true;
+  const invCust = String(invoice.cust || "").trim().toLowerCase();
+  if (!invCust) return false;
+  return [shipper.name, shipper.company]
+    .map((name) => String(name || "").trim().toLowerCase())
+    .filter(Boolean)
+    .includes(invCust);
+}
+
 function ClientInvoices() {
   const {
     invoices,
@@ -67,11 +82,6 @@ function ClientInvoices() {
   const [status, setStatus] = useState("Pending");
   const [success, setSuccess] = useState(false);
 
-  const senderNames = new Set(
-    (userShipments || [])
-      .map((shipment) => String(shipment.sender || "").trim().toLowerCase())
-      .filter(Boolean)
-  );
   const shippers = [...new Map(
     (customers || [])
       .filter((customer) => {
@@ -83,15 +93,9 @@ function ClientInvoices() {
             (customer.email && currentShipper.email &&
              customer.email.toLowerCase() === currentShipper.email.toLowerCase());
         }
-        if (
-          customer.role === "client" ||
-          customer.role === "shipper" ||
-          Boolean(customer.accNum)
-        ) return true;
-        return [customer.name, customer.company]
-          .map((name) => String(name || "").trim().toLowerCase())
-          .filter(Boolean)
-          .some((name) => senderNames.has(name));
+        // Admin: only include actual shippers (with role or accNum), not receiver customers
+        if (customer.role === "client" || customer.role === "shipper" || customer.accNum) return true;
+        return false;
       })
       .map((shipper) => {
         const dedupeKey = String(
@@ -103,7 +107,11 @@ function ClientInvoices() {
     (a.name || a.company || "").localeCompare(b.name || b.company || "")
   );
 
-  const filteredInvoices = invoices.filter((r) => {
+  const userInvoices = invoices.filter((invoice) =>
+    invoiceBelongsToShipper(invoice, currentShipper)
+  );
+
+  const filteredInvoices = userInvoices.filter((r) => {
     const searchLower = searchValue.toLowerCase();
     return (
       (r.id && r.id.toLowerCase().includes(searchLower)) ||
@@ -141,6 +149,8 @@ function ClientInvoices() {
       cust: selectedShipper.name || selectedShipper.company || "Shipper",
       amount: parseFloat(amount),
       status,
+      shipperId: getShipperKey(selectedShipper),
+      shipperAccount: selectedShipper.accNum || "",
     });
 
     setAmount("");

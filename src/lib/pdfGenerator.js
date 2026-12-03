@@ -134,7 +134,7 @@ async function addBrandLogo(doc, settings, companyName, x, y, width, height) {
   }
 }
 
-function drawMinimalAWB(doc, shipment, settings, barcodeDataUrl, top = 4) {
+function drawMinimalAWB(doc, shipment, settings, barcodeDataUrl, qrDataUrl, top = 4) {
   const companyName = settings.companyName || "Flax Couriers";
   const trackingId = shipment.id || shipment.trackingId || "-";
   const codAmount = Number(shipment.codAmount || String(shipment.cod || "").replace(/[^\d.-]/g, "")) || 0;
@@ -232,7 +232,10 @@ function drawMinimalAWB(doc, shipment, settings, barcodeDataUrl, top = 4) {
     cell(left + consigneeWidth, detailsBodyY, paymentWidth, detailsHeight);
 
     const textX = left + 1.5;
-    const textWidth = consigneeWidth - 3;
+    const qrSize = 15;
+    const qrX = left + consigneeWidth - qrSize - 3;
+    const qrY = detailsBodyY + 8.5;
+    const textWidth = consigneeWidth - qrSize - 8;
     const consignee = shipment.cust || shipment.recipient || shipment.receiverName || "—";
     const addressLines = doc.splitTextToSize(`Address: ${shipment.receiverAddress || "—"}`, textWidth);
     doc.setTextColor(0, 0, 0);
@@ -244,6 +247,19 @@ function drawMinimalAWB(doc, shipment, settings, barcodeDataUrl, top = 4) {
     doc.text(addressLines.slice(0, 2), textX, detailsBodyY + 9);
     doc.text(`Mobile: ${shipment.receiverPhone || "—"}`, textX, detailsBodyY + 17);
     doc.text(`City: ${destinationCity}`, textX, detailsBodyY + 21);
+
+    // Scannable QR code (tracking link) — right side of consignee box
+    if (qrDataUrl) {
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(200, 200, 200);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(qrX - 1.5, qrY - 1.5, qrSize + 3, qrSize + 3, 1.5, 1.5, "FD");
+      doc.addImage(qrDataUrl, "PNG", qrX, qrY, qrSize, qrSize);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(4.5);
+      doc.setTextColor(120, 120, 120);
+      doc.text("SCAN TO TRACK", qrX + qrSize / 2, qrY + qrSize + 3, { align: "center" });
+    }
 
     const paymentX = left + consigneeWidth;
     if (barcodeDataUrl) {
@@ -537,8 +553,14 @@ async function createAWBDocument(shipments, settings, sheetLayout = false) {
     }
     const trackingId = shipment.id || shipment.trackingId || `shipment-${index + 1}`;
     const barcodeDataUrl = getBarcodeDataURL(trackingId);
+    let qrDataUrl = null;
+    try {
+      qrDataUrl = await QRCode.toDataURL(String(trackingId), { width: 200, margin: 1 });
+    } catch (e) {
+      console.error("AWB QR generation failed:", e);
+    }
     const top = 11 + positionOnPage * 99;
-    await drawMinimalAWB(doc, shipment, settings, barcodeDataUrl, top);
+    await drawMinimalAWB(doc, shipment, settings, barcodeDataUrl, qrDataUrl, top);
   }
   return doc;
 }
@@ -663,8 +685,11 @@ export async function generateLoadSheet(shipments = [], settings = {}) {
 
     const truncate = (text, maxWidth) => {
       let output = String(text || "-");
-      while (output.length > 1 && doc.getTextWidth(output) > maxWidth) {
-        output = `${output.slice(0, -2)}...`;
+      let iterations = 0;
+      const maxIterations = 200;
+      while (output.length > 4 && doc.getTextWidth(output) > maxWidth && iterations < maxIterations) {
+        output = `${output.slice(0, -4)}...`;
+        iterations++;
       }
       return output;
     };
@@ -970,8 +995,11 @@ export async function generateDeliverySheetPDF(sheet = {}, settings = {}, option
 
   const truncate = (text, maxWidth) => {
     let output = String(text || "—");
-    while (output.length > 1 && doc.getTextWidth(output) > maxWidth) {
-      output = `${output.slice(0, -2)}...`;
+    let iterations = 0;
+    const maxIterations = 200;
+    while (output.length > 4 && doc.getTextWidth(output) > maxWidth && iterations < maxIterations) {
+      output = `${output.slice(0, -4)}...`;
+      iterations++;
     }
     return output;
   };
@@ -1246,6 +1274,7 @@ export async function generateDeliverySheetPDF(sheet = {}, settings = {}, option
 }
 
 export async function generateReturnSheetPDF(sheet = {}, settings = {}) {
+  const NAVY = settings.primaryColor || "#0A2342";
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const companyName = settings.companyName || "Flax Couriers";
   const parcels = sheet.parcels || [];
@@ -1255,64 +1284,123 @@ export async function generateReturnSheetPDF(sheet = {}, settings = {}) {
   const right = width - 12;
   const contentWidth = right - left;
   const totalCOD = parcels.reduce((sum, parcel) => sum + (Number(parcel.codAmount) || 0), 0);
-  const columns = [
-    { title: "CN #", x: left + 1 },
-    { title: "Consignee", x: left + 31 },
-    { title: "Return Address", x: left + 82 },
-    { title: "City", x: left + 132 },
-    { title: "Reason", x: left + 158 },
-    { title: "Status", x: left + 178 },
-  ];
-  const rowHeight = 18;
+
+  const hexToRgb = (hex) => {
+    const h = String(hex || "#0A2342").replace("#", "");
+    return [parseInt(h.slice(0, 2), 16) || 10, parseInt(h.slice(2, 4), 16) || 35, parseInt(h.slice(4, 6), 16) || 66];
+  };
+  const [nr, ng, nb] = hexToRgb(NAVY);
+
   const truncate = (text, maxWidth) => {
     let output = String(text || "—");
-    while (output.length > 1 && doc.getTextWidth(output) > maxWidth) {
-      output = `${output.slice(0, -2)}...`;
+    let iterations = 0;
+    while (output.length > 4 && doc.getTextWidth(output) > maxWidth && iterations < 200) {
+      output = `${output.slice(0, -4)}...`;
+      iterations++;
     }
     return output;
   };
+
+  const statusColor = (status) => {
+    const s = String(status || "").toLowerCase();
+    if (s.includes("deliver") || s.includes("complet")) return [22, 163, 74];
+    if (s.includes("cancel") || s.includes("fail")) return [220, 38, 38];
+    if (s.includes("transit") || s.includes("progress") || s.includes("out for")) return [217, 119, 6];
+    if (s.includes("return") || s.includes("rto")) return [124, 58, 237];
+    return [71, 85, 105];
+  };
+
+  const columns = [
+    { title: "CN #", x: left + 1, w: 30 },
+    { title: "Consignee", x: left + 32, w: 38 },
+    { title: "Return Address", x: left + 71, w: 44 },
+    { title: "City", x: left + 116, w: 20 },
+    { title: "Reason", x: left + 137, w: 26 },
+    { title: "Status", x: left + 164, w: 22 },
+  ];
+  const rowHeight = 17;
+
   let pageNumber = 1;
+
   const drawPageHeader = async () => {
-    doc.setFillColor(10, 35, 66);
-    doc.rect(0, 0, width, 31, "F");
-    await addBrandLogo(doc, settings, companyName, left, 2, 40, 27);
-    doc.setTextColor(244, 196, 48);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(13);
-    doc.text(companyName.toUpperCase(), left + 48, 12, { maxWidth: width - left - 60 });
+    // Navy banner
+    doc.setFillColor(nr, ng, nb);
+    doc.rect(0, 0, width, 34, "F");
+    doc.setFillColor(244, 196, 48);
+    doc.rect(0, 34, width, 1.2, "F");
+
+    await addBrandLogo(doc, settings, companyName, left, 5, 24, 24);
+
     doc.setTextColor(255, 255, 255);
-    doc.setFontSize(10);
-    doc.text(`RETURN SHEET · ${sheet.id || "UNSAVED"}`, left + 48, 22);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(15);
+    doc.text("RETURN SHEET", left + 30, 14);
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
-    doc.text(`Page ${pageNumber}`, right, 27, { align: "right" });
-
-    doc.setTextColor(10, 35, 66);
-    doc.setFontSize(8);
-    doc.text(`Rider: ${sheet.riderName || "—"}  ·  ${sheet.riderPhone || ""}`, left, 40);
-    doc.text(`${sheet.branch || "—"}  ·  ${sheet.origin || "—"}  ·  ${sheet.area || "—"}  ·  ${sheet.date || "—"}`, left, 46);
+    doc.setFontSize(8.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text(`Sheet ID: ${sheet.id || "UNSAVED"}`, left + 30, 20);
     doc.setFontSize(7.5);
-    doc.text(`${parcels.length} parcels  ·  COD Ref Rs ${totalCOD.toLocaleString()}`, left, 52);
+    doc.setTextColor(255, 255, 255);
+    doc.text(`${parcels.length} parcels  ·  COD Ref Rs ${totalCOD.toLocaleString()}`, left + 30, 25.5);
 
-    doc.setFillColor(240, 244, 248);
-    doc.rect(left, 58, contentWidth, 8, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.text(`Page ${pageNumber}`, right, 14, { align: "right" });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.text(sheet.date || new Date().toLocaleDateString(), right, 20, { align: "right" });
+
+    // Meta info card
+    const metaY = 41;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(left, metaY, contentWidth, 20, 2, 2, "FD");
+
+    const metaItems = [
+      ["Rider", sheet.riderName || "—"],
+      ["Phone", sheet.riderPhone || "—"],
+      ["Branch", sheet.branch || "—"],
+      ["Origin", sheet.origin || "—"],
+      ["Area", sheet.area || "—"],
+    ];
+    const colW = contentWidth / metaItems.length;
+    metaItems.forEach(([label, value], i) => {
+      const mx = left + i * colW + 4;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(6);
+      doc.setTextColor(148, 163, 184);
+      doc.text(label.toUpperCase(), mx, metaY + 6);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(nr, ng, nb);
+      doc.text(truncate(value, colW - 8), mx, metaY + 13);
+    });
+
+    // Table header
+    const tableY = metaY + 26;
+    doc.setFillColor(nr, ng, nb);
+    doc.rect(left, tableY, contentWidth, 8, "F");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.5);
-    columns.forEach((column) => doc.text(column.title, column.x, 63.5));
-    doc.setFont("helvetica", "normal");
-    return 68;
+    doc.setTextColor(255, 255, 255);
+    columns.forEach((col) => doc.text(col.title.toUpperCase(), col.x, tableY + 5.2));
+
+    return tableY + 8;
   };
 
   let y = await drawPageHeader();
-  for (const [index, parcel] of parcels.entries()) {
-    if (y + rowHeight > pageHeight - 12) {
+
+  parcels.forEach((parcel, index) => {
+    if (y + rowHeight > pageHeight - 22) {
       doc.addPage();
       pageNumber += 1;
-      y = await drawPageHeader();
+      y = drawPageHeaderSync();
     }
+
     if (index % 2 === 1) {
       doc.setFillColor(248, 250, 252);
-      doc.rect(left, y - 2, contentWidth, rowHeight, "F");
+      doc.rect(left, y, contentWidth, rowHeight, "F");
     }
 
     const values = [
@@ -1323,26 +1411,136 @@ export async function generateReturnSheetPDF(sheet = {}, settings = {}) {
       parcel.reason || "—",
       parcel.status || "Return Initiated",
     ];
-    const maxWidths = [28, 47, 46, 22, 17, 24];
+    const maxWidths = [28, 35, 41, 18, 23, 20];
+
+    doc.setFont("helvetica", "bold");
     doc.setFontSize(7.5);
-    values.forEach((value, valueIndex) => {
-      doc.text(truncate(value, maxWidths[valueIndex]), columns[valueIndex].x, y + 3);
-    });
+    doc.setTextColor(nr, ng, nb);
+    doc.text(truncate(values[0], maxWidths[0]), columns[0].x, y + 6);
+
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(30, 41, 59);
+    for (let i = 1; i <= 4; i++) {
+      doc.text(truncate(values[i], maxWidths[i]), columns[i].x, y + 6);
+    }
+
+    // Status pill
+    const status = String(values[5]);
+    const [sr, sg, sb] = statusColor(status);
+    const statusText = truncate(status, 18);
+    const pillW = Math.min(doc.getTextWidth(statusText) + 5, columns[5].w - 1);
+    doc.setFillColor(sr, sg, sb);
+    doc.roundedRect(columns[5].x, y + 2, pillW, 6, 1.5, 1.5, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.5);
+    doc.setTextColor(255, 255, 255);
+    doc.text(statusText, columns[5].x + pillW / 2, y + 6.2, { align: "center" });
+
+    // Detail line
     const details = [
-      parcel.receiverPhone && `Receiver: ${parcel.receiverPhone}`,
-      parcel.shipperPhone && `Shipper: ${parcel.shipperPhone}`,
+      parcel.receiverPhone && `Ph: ${parcel.receiverPhone}`,
       parcel.shipmentDate && `Booked: ${parcel.shipmentDate}`,
       parcel.weight && `${parcel.weight}kg`,
-    ].filter(Boolean).join("  |  ") || "—";
-    doc.setFontSize(6.5);
-    doc.text(doc.splitTextToSize(details, contentWidth - 3), left + 1, y + 9);
-    doc.setDrawColor(230, 234, 239);
-    doc.line(left, y + rowHeight - 1, right, y + rowHeight - 1);
+      parcel.codAmount ? `COD: Rs ${Number(parcel.codAmount).toLocaleString()}` : null,
+    ].filter(Boolean).join("  ·  ") || "—";
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6);
+    doc.setTextColor(148, 163, 184);
+    doc.text(truncate(details, contentWidth - 4), left + 1, y + 12.5);
+
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.2);
+    doc.line(left, y + rowHeight, right, y + rowHeight);
     y += rowHeight;
-  }
+  });
+
+  // Footer on last page: totals + signature
+  const footerY = Math.min(y + 8, pageHeight - 30);
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(left, footerY, contentWidth, 14, 2, 2, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(nr, ng, nb);
+  doc.text(`Total Parcels: ${parcels.length}`, left + 5, footerY + 6);
+  doc.text(`Total COD: Rs ${totalCOD.toLocaleString()}`, left + 60, footerY + 6);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  doc.setTextColor(100, 116, 139);
+  doc.text("Verified by: ______________________    Received by: ______________________", left + 5, footerY + 11.5);
 
   const safeId = String(sheet.id || "Return_Sheet").replace(/[^\w-]/g, "_");
   doc.save(`${safeId}.pdf`);
+
+  // Sync version used when adding pages mid-loop (header without await)
+  function drawPageHeaderSync() {
+    doc.setFillColor(nr, ng, nb);
+    doc.rect(0, 0, width, 34, "F");
+    doc.setFillColor(244, 196, 48);
+    doc.rect(0, 34, width, 1.2, "F");
+
+    // Use cached logo if available (populated by first-page header); otherwise skip logo
+    try {
+      const cached = logoDataUrlCache.get(settings.logoUrl || BRAND_LOGO_URL);
+      if (cached && cached.startsWith("data:image/")) {
+        const dims = doc.getImageProperties(cached);
+        const scale = Math.min(24 / dims.width, 24 / dims.height);
+        doc.addImage(cached, left + (24 - dims.width * scale) / 2, 5 + (24 - dims.height * scale) / 2, dims.width * scale, dims.height * scale);
+      }
+    } catch (e) {
+      // Logo is best-effort on continuation pages
+    }
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(15);
+    doc.text("RETURN SHEET", left + 30, 14);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.text(`Sheet ID: ${sheet.id || "UNSAVED"}`, left + 30, 20);
+    doc.setFontSize(7.5);
+    doc.text(`${parcels.length} parcels  ·  COD Ref Rs ${totalCOD.toLocaleString()}`, left + 30, 25.5);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.text(`Page ${pageNumber}`, right, 14, { align: "right" });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.text(sheet.date || new Date().toLocaleDateString(), right, 20, { align: "right" });
+
+    const metaY = 41;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(left, metaY, contentWidth, 20, 2, 2, "FD");
+    const metaItems = [
+      ["Rider", sheet.riderName || "—"],
+      ["Phone", sheet.riderPhone || "—"],
+      ["Branch", sheet.branch || "—"],
+      ["Origin", sheet.origin || "—"],
+      ["Area", sheet.area || "—"],
+    ];
+    const colW = contentWidth / metaItems.length;
+    metaItems.forEach(([label, value], i) => {
+      const mx = left + i * colW + 4;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(6);
+      doc.setTextColor(148, 163, 184);
+      doc.text(label.toUpperCase(), mx, metaY + 6);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(nr, ng, nb);
+      doc.text(truncate(value, colW - 8), mx, metaY + 13);
+    });
+
+    const tableY = metaY + 26;
+    doc.setFillColor(nr, ng, nb);
+    doc.rect(left, tableY, contentWidth, 8, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(255, 255, 255);
+    columns.forEach((col) => doc.text(col.title.toUpperCase(), col.x, tableY + 5.2));
+    return tableY + 8;
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

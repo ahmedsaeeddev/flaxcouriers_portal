@@ -461,6 +461,17 @@ export const ADMIN_NAV_SECTIONS = [
     ],
   },
   {
+    section: "FINANCE",
+    items: [
+      { id: "finance", label: "Finance Dashboard", icon: "BarChart3" },
+      { id: "rate-cards", label: "Rate Cards", icon: "FileText" },
+      { id: "payments", label: "Payments", icon: "Wallet" },
+      { id: "cod-settlements", label: "COD Settlements", icon: "Wallet" },
+      { id: "credit-notes", label: "Credit / Debit Notes", icon: "FileText" },
+      { id: "rider-settlements", label: "Rider Cash Settlement", icon: "Wallet" },
+    ],
+  },
+  {
     section: "OPERATION",
     items: [
       { id: "reports", label: "Operational Reports", icon: "BarChart3" },
@@ -532,4 +543,10 @@ export const PAGE_TITLES = {
   support: ["Support Desk", "Inquiries and issue resolution"],
   settings: ["Workspace Settings", "Branding, preferences and security"],
   profile: ["Account Profile", "Business and contact information"],
+  finance: ["Finance Dashboard", "Financial metrics and outstanding balances"],
+  "rate-cards": ["Rate Cards", "Manage pricing rules for zones and service types"],
+  payments: ["Payments", "Record and track customer payments"],
+  "cod-settlements": ["COD Settlements", "Rider cash reconciliation and merchant payouts"],
+  "credit-notes": ["Credit / Debit Notes", "Invoice adjustments and approvals"],
+  "rider-settlements": ["Rider Cash Settlement", "Reconcile rider COD collections and bank deposits"],
 };

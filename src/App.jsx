@@ -35,11 +35,18 @@ import AboutPage from "./pages/website/AboutPage";
 import ServicesPage from "./pages/website/ServicesPage";
 import ContactPage from "./pages/website/ContactPage";
 import SignupPage from "./pages/website/SignupPage";
+import PublicTrackPage from "./pages/website/PublicTrackPage";
 import SignupRequestsPage from "./pages/SignupRequestsPage";
 import ApiIntegration from "./pages/ApiIntegration";
 import SupportTickets from "./pages/SupportTickets";
 import SettingsPage from "./pages/SettingsPage";
 import ProfilePage from "./pages/ProfilePage";
+import FinanceDashboard from "./pages/FinanceDashboard";
+import RateCardsPage from "./pages/RateCardsPage";
+import PaymentsPage from "./pages/PaymentsPage";
+import CODSettlementsPage from "./pages/CODSettlementsPage";
+import CreditNotesPage from "./pages/CreditNotesPage";
+import RiderSettlementsPage from "./pages/RiderSettlementsPage";
 import CommandPalette from "./components/CommandPalette";
 import AreaPage from "./pages/AreaPage";
 import ReasonsPage from "./pages/ReasonsPage";
@@ -68,6 +75,12 @@ const PAGE_PATHS = {
   support: "/support",
   settings: "/settings",
   profile: "/profile",
+  finance: "/finance",
+  "rate-cards": "/rate-cards",
+  payments: "/payments",
+  "cod-settlements": "/cod-settlements",
+  "credit-notes": "/credit-notes",
+  "rider-settlements": "/rider-settlements",
 };
 
 function LoadingScreen({ logoUrl }) {
@@ -115,6 +128,26 @@ function PortalLayout() {
     const handlePageChange = (event) => go(event.detail);
     window.addEventListener("fcs_change_page", handlePageChange);
     return () => window.removeEventListener("fcs_change_page", handlePageChange);
+  }, [go]);
+
+  // Global shortcuts: "/" focuses shipment search, "n" opens new booking
+  useEffect(() => {
+    const handler = (e) => {
+      const tag = (e.target?.tagName || "").toLowerCase();
+      const typing = tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable;
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        go("shipments");
+        setTimeout(() => window.dispatchEvent(new Event("fcs:focus-search")), 350);
+      } else if (e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        go("shipments");
+        setTimeout(() => window.dispatchEvent(new Event("fcs:new-booking")), 350);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
   }, [go]);
 
   if (currentPath === "/delivery-sheets/new") {
@@ -192,6 +225,7 @@ export default function App() {
         <Route path="/about" element={<AboutPage />} />
         <Route path="/services" element={<ServicesPage />} />
         <Route path="/contact" element={<ContactPage />} />
+        <Route path="/tracking" element={<PublicTrackPage />} />
         <Route path="/signup" element={<SignupPage />} />
       </Route>
       <Route element={authed ? <Outlet /> : <Navigate to="/" replace />}>
@@ -252,6 +286,12 @@ export default function App() {
             element={userRole === "admin" ? <Invoices go={go} /> : <Navigate to="/invoices" replace />}
           />
           <Route path="reports" element={<Reports go={go} />} />
+          <Route path="finance" element={userRole === "admin" ? <FinanceDashboard go={go} /> : <Navigate to="/shipments" replace />} />
+          <Route path="rate-cards" element={userRole === "admin" ? <RateCardsPage go={go} /> : <Navigate to="/shipments" replace />} />
+          <Route path="payments" element={userRole === "admin" ? <PaymentsPage go={go} /> : <Navigate to="/shipments" replace />} />
+          <Route path="cod-settlements" element={userRole === "admin" ? <CODSettlementsPage go={go} /> : <Navigate to="/shipments" replace />} />
+          <Route path="credit-notes" element={userRole === "admin" ? <CreditNotesPage go={go} /> : <Navigate to="/shipments" replace />} />
+          <Route path="rider-settlements" element={userRole === "admin" ? <RiderSettlementsPage /> : <Navigate to="/shipments" replace />} />
           <Route
             path="activity-logs"
             element={userRole === "admin" ? <ActivityLogsPage /> : <Navigate to="/shipments" replace />}

@@ -838,12 +838,17 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
       if (savedSheet) {
         if (printAfterSave === "Yes") {
           const selectedRider = activeRiders.find((item) => item._docId === form.riderId);
-          generateDeliverySheetPDF({
-            ...form,
-            ...getTotals(form),
-            id: savedSheet.id,
-            riderName: selectedRider?.name || "",
-          }, settings, { openPrintDialog: true });
+          try {
+            await generateDeliverySheetPDF({
+              ...form,
+              ...getTotals(form),
+              id: savedSheet.id,
+              riderName: selectedRider?.name || "",
+            }, settings, { openPrintDialog: true });
+          } catch (error) {
+            console.error("PDF generation error:", error);
+            alert("Failed to generate delivery sheet PDF. Please try again.");
+          }
         }
         // Navigate to preview page
         navigate(`/delivery-sheets/preview/${savedSheet._docId}`);
@@ -1098,7 +1103,18 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
                 <Button type="button" variant="outline" onClick={() => setHistoryOpen(true)}>
                   <History size={15} /> History
                 </Button>
-                <Button type="button" variant="outline" onClick={() => generateDeliverySheetPDF({ ...form, ...totals, id: selectedSheet?.id, riderName: rider?.name || selectedSheet?.riderName }, settings)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={async () => {
+                    try {
+                      await generateDeliverySheetPDF({ ...form, ...totals, id: selectedSheet?.id, riderName: rider?.name || selectedSheet?.riderName }, settings);
+                    } catch (error) {
+                      console.error("PDF generation error:", error);
+                      alert("Failed to generate delivery sheet PDF. Please try again.");
+                    }
+                  }}
+                >
                   <FileText size={15} /> Print Sheet
                 </Button>
                 <Button
@@ -1572,7 +1588,19 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
               <button type="button" onClick={() => openExistingSheet(sheet)} aria-label={`Open ${sheet.id}`} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-[#0A2342]">
                 <Eye size={15} />
               </button>
-              <button type="button" onClick={() => generateDeliverySheetPDF(sheet, settings)} aria-label={`Print ${sheet.id}`} className="rounded-lg p-1.5 text-slate-400 hover:bg-amber-50 hover:text-[#0A2342]">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await generateDeliverySheetPDF(sheet, settings);
+                  } catch (error) {
+                    console.error("PDF generation error:", error);
+                    alert("Failed to generate delivery sheet PDF. Please try again.");
+                  }
+                }}
+                aria-label={`Print ${sheet.id}`}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-amber-50 hover:text-[#0A2342]"
+              >
                 <FileText size={15} />
               </button>
             </div>

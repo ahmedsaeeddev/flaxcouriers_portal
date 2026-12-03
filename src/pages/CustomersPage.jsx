@@ -11,11 +11,29 @@ import Card from "../components/ui/Card";
 import Field from "../components/ui/Field";
 import { AppContext } from "../context/AppContext";
 import { inputCls } from "../lib/constants";
+import { exportToCSV } from "../lib/pdfGenerator";
+import { Download } from "lucide-react";
 
 const CITIES = ["Karachi","Lahore","Islamabad","Faisalabad","Multan","Peshawar","Quetta","Gujrat","Khairpur","Sialkot","Rawalpindi"];
 
+const getShipperKey = (shipper) =>
+  String(shipper._docId || shipper.accNum || shipper.email || shipper.name || "");
+
+function isOwnShipperRecord(customer, shipper) {
+  if (!customer || !shipper) return false;
+  const key = getShipperKey(customer);
+  const selfKey = getShipperKey(shipper);
+  if (key && selfKey && key === selfKey) return true;
+  const acc = String(customer.accNum || "").trim();
+  const selfAcc = String(shipper.accNum || "").trim();
+  if (acc && selfAcc && acc === selfAcc) return true;
+  const email = String(customer.email || "").trim().toLowerCase();
+  const selfEmail = String(shipper.email || "").trim().toLowerCase();
+  return Boolean(email && selfEmail && email === selfEmail);
+}
+
 export default function CustomersPage() {
-  const { customers, addShipper, updateCustomer, deleteCustomer, userRole } = useContext(AppContext);
+  const { customers, addShipper, updateCustomer, deleteCustomer, userRole, currentShipper } = useContext(AppContext);
   const [searchValue, setSearchValue]     = useState("");
   const [showAddModal, setShowAddModal]   = useState(false);
   const [selectedCust, setSelectedCust]  = useState(null);
@@ -43,6 +61,12 @@ export default function CustomersPage() {
       (r.accNum && r.accNum.includes(s))
     );
   });
+
+  // Receiver customers (created per-shipment) must never leak into a
+  // shipper portal — non-admin roles only see their own account record.
+  const visibleCustomers = userRole === "admin"
+    ? filteredCustomers
+    : filteredCustomers.filter((customer) => isOwnShipperRecord(customer, currentShipper));
 
   // ── Create shipper: Firebase Auth (secondary) + Firestore ──────────────────
   const handleAddShipper = async (e) => {
@@ -155,17 +179,26 @@ export default function CustomersPage() {
         title={userRole === "admin" ? "Shipper & Merchant Directory" : "My Merchant Account"}
         subtitle={userRole === "admin" ? "Manage onboarded merchants — create Firebase login credentials & view COD balances" : "View your account details"}
         actions={
-          userRole === "admin" && (
-            <Button onClick={() => { setShowAddModal(true); setFormError(""); }}>
-              <UserPlus size={16} /> Add New Shipper
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => exportToCSV(
+              `customers-${new Date().toISOString().slice(0, 10)}.csv`,
+              ["Name", "Account #", "Email", "Phone", "City", "Orders", "COD Balance"],
+              visibleCustomers.map((c) => [c.name, c.accNum || "", c.email || "", c.phone || "", c.city || "", c.orders || 0, c.cod || ""])
+            )}>
+              <Download size={15} /> Export
             </Button>
-          )
+            {userRole === "admin" && (
+              <Button onClick={() => { setShowAddModal(true); setFormError(""); }}>
+                <UserPlus size={16} /> Add New Shipper
+              </Button>
+            )}
+          </div>
         }
         searchValue={searchValue}
         onSearchChange={(e) => setSearchValue(e.target.value)}
         searchPlaceholder="Search by name, email, account #, city..."
         columns={["Shipper", "Account #", "Email", "Phone", "City", "Orders", "COD Balance", "Actions"]}
-        rows={filteredCustomers}
+        rows={visibleCustomers}
         renderRow={(r) => (
           <tr key={r._docId || r.email} className="border-b border-slate-50 hover:bg-slate-50/60 transition-colors">
             <td className="py-3.5 pr-4">
