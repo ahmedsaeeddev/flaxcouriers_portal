@@ -288,7 +288,6 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
     areas: dbAreas = [],
     createDeliverySheet,
     updateDeliverySheet,
-    updateSheetParcelStatus,
     settings,
   } = useContext(AppContext);
   const logoUrl = settings.logoUrl || BRAND_LOGO_URL;
@@ -1334,10 +1333,6 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
                           ariaLabel={`Delivery status for ${parcel.trackingId}`}
                           onSelect={(nextStatus) => {
                             updateParcel(parcel.shipmentId, { status: nextStatus });
-                            if (editingDocId && !sheetLocked) {
-                              updateSheetParcelStatus(editingDocId, parcel.shipmentId, nextStatus)
-                                .catch((err) => setFormError(err.message || "Could not update parcel status."));
-                            }
                           }}
                         />
                       </td>

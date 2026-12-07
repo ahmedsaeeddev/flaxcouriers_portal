@@ -80,7 +80,7 @@ export default function CreateBookingModal({ isOpen, onClose }) {
         receiverPhone2: alternatePhone.trim(),
         receiverAddress: consigneeAddress.trim() || `${consignee.trim()} Address, ${destination}`,
         city: destination,
-        senderName: shipper || "Merchant Store",
+        senderName: shipper || "",
         shipperAccNum: currentShipper?.accNum || "",
         codAmount: parseFloat(cod) || 0,
         declaredValue: parseFloat(declaredValue) || 0,
@@ -177,7 +177,7 @@ export default function CreateBookingModal({ isOpen, onClose }) {
                           </option>
                         ))
                       ) : (
-                        <option value="Demo Shipper">Demo Shipper</option>
+                        <option value="">No shippers available</option>
                       )}
                     </select>
                     <button type="button" className="p-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded text-slate-500">

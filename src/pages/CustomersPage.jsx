@@ -52,6 +52,10 @@ export default function CustomersPage() {
   const [address, setAddress] = useState("");
 
   const filteredCustomers = customers.filter((r) => {
+    // Only show shippers (type === "shipper") or legacy shippers without type field
+    const isShipper = r.type === "shipper" || (!r.type && r.role === "client");
+    if (!isShipper) return false;
+
     const s = searchValue.toLowerCase();
     return (
       (r.name  && r.name.toLowerCase().includes(s)) ||

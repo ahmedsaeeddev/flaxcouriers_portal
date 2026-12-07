@@ -53,7 +53,7 @@ export default function CreateShipment({ go }) {
   const [weight, setWeight]           = useState("1.0");
   const [pieces, setPieces]           = useState("1");
   const [itemsCount, setItemsCount]   = useState("1");
-  const [productDesc, setProductDesc] = useState("LADIES SUITE");
+  const [productDesc, setProductDesc] = useState("");
 
   const handleDivisionChange = (newDivision) => {
     setDivision(newDivision);
@@ -85,10 +85,10 @@ export default function CreateShipment({ go }) {
         setOriginCity(currentShipper.city);
       }
     } else if (currentUser) {
-      setSenderName(currentUser.displayName || "ZAINAB DESIGNER");
-      setSenderEmail(currentUser.email || "zainabdesigna999@gmail.com");
-      setSenderPhone("0324-6282621");
-      setSenderAddress("model town link road new liberty tower gf 16 lahore");
+      setSenderName(currentUser.displayName || "");
+      setSenderEmail(currentUser.email || "");
+      setSenderPhone("");
+      setSenderAddress("");
     }
   }, [isAdmin, currentShipper, currentUser]);
 
@@ -238,7 +238,7 @@ export default function CreateShipment({ go }) {
     setReceiverPhone2("");
     setReceiverAddress("");
     setCodAmount("0");
-    setProductDesc("LADIES SUITE");
+    setProductDesc("");
     setInstructions("");
     setSubmittedShipment(null);
   };
@@ -417,7 +417,7 @@ export default function CreateShipment({ go }) {
             </Field>
 
             <Field label="Product Description *">
-              <input value={productDesc} onChange={(e) => setProductDesc(e.target.value)} placeholder="e.g. LADIES SUITE, CLOTHING" className={inputCls} />
+              <input value={productDesc} onChange={(e) => setProductDesc(e.target.value)} placeholder="Product description" className={inputCls} />
             </Field>
           </Card>
 
@@ -535,7 +535,7 @@ export default function CreateShipment({ go }) {
             </div>
 
             <Field label="Consignee Name *">
-              <input required value={receiverName} onChange={(e) => setReceiverName(e.target.value)} placeholder="e.g. MIAN ZEESHAN" className={inputCls} />
+              <input required value={receiverName} onChange={(e) => setReceiverName(e.target.value)} placeholder="Consignee name" className={inputCls} />
             </Field>
 
             <Field label="Consignee Email">
@@ -544,7 +544,7 @@ export default function CreateShipment({ go }) {
 
             <div className="grid grid-cols-2 gap-2">
               <Field label="Phone 1 *">
-                <input required value={receiverPhone} onChange={(e) => setReceiverPhone(e.target.value)} placeholder="03001015516" className={inputCls} />
+                <input required value={receiverPhone} onChange={(e) => setReceiverPhone(e.target.value)} placeholder="Phone number" className={inputCls} />
               </Field>
               <Field label="Phone 2 (Alt)">
                 <input value={receiverPhone2} onChange={(e) => setReceiverPhone2(e.target.value)} placeholder="0321..." className={inputCls} />

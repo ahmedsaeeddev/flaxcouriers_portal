@@ -2,10 +2,10 @@ import React, { useContext, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Menu, X, Phone, Mail, MapPin, Facebook, Instagram, Linkedin,
-  ArrowRight, ShieldCheck, Truck, Moon, Sun,
+  ArrowRight, ShieldCheck, Truck, Moon, Sun, Clock,
 } from "lucide-react";
 import { AppContext } from "../../context/AppContext";
-import { BRAND_LOGO_URL } from "../../lib/constants";
+import { BRAND_LOGO_URL, COMPANY_ADDRESS, COMPANY_EMAIL, COMPANY_PHONES } from "../../lib/constants";
 
 const NAV_LINKS = [
   { to: "/", label: "Home" },
@@ -16,7 +16,7 @@ const NAV_LINKS = [
 ];
 
 export default function WebsiteLayout({ authed = false }) {
-  const { settings, profile } = useContext(AppContext) || {};
+  const { settings } = useContext(AppContext) || {};
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(() => localStorage.getItem("fcs_website_dark") === "1");
@@ -34,6 +34,27 @@ export default function WebsiteLayout({ authed = false }) {
 
   return (
     <div className={`min-h-screen flex flex-col ${dark ? "website-dark" : ""} bg-[#F8F9FA]`}>
+      {/* ── Top contact strip ── */}
+      <div className="hidden bg-[#071527] text-white/70 md:block">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-2 text-[12px] sm:px-6 lg:px-8">
+          <div className="flex items-center gap-5">
+            {COMPANY_PHONES.map((phone) => (
+              <a key={phone} href={`tel:${phone.replace(/[^\d+]/g, "")}`} className="flex items-center gap-1.5 transition hover:text-white">
+                <Phone size={12} style={{ color: YELLOW }} /> {phone}
+              </a>
+            ))}
+          </div>
+          <div className="flex items-center gap-5">
+            <span className="flex items-center gap-1.5">
+              <Clock size={12} style={{ color: YELLOW }} /> Mon – Sat, 9 AM – 10 PM
+            </span>
+            <a href={`mailto:${COMPANY_EMAIL}`} className="flex items-center gap-1.5 transition hover:text-white">
+              <Mail size={12} style={{ color: YELLOW }} /> {COMPANY_EMAIL}
+            </a>
+          </div>
+        </div>
+      </div>
+
       {/* ── Navbar ── */}
       <header className="sticky top-0 z-50 border-b border-white/10 backdrop-blur-2xl" style={{ background: `${NAVY}F2` }}>
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
@@ -213,15 +234,23 @@ export default function WebsiteLayout({ authed = false }) {
             <ul className="mt-4 space-y-3 text-[13px] text-white/55">
               <li className="flex items-start gap-2.5">
                 <MapPin size={15} className="mt-0.5 shrink-0" style={{ color: YELLOW }} />
-                <span>{profile?.address || "Office # 431/C, Tariq Road, PECHS Block # 2, Liberty Signal, Near Jama Masjid Al-Mamoor, Karachi"}</span>
+                <span>{COMPANY_ADDRESS}</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Phone size={15} className="shrink-0" style={{ color: YELLOW }} />
-                <span>{profile?.phone || "+92 31-1234-8744 · +92 341-7901147"}</span>
+                <span className="flex flex-col gap-1">
+                  {COMPANY_PHONES.map((phone) => (
+                    <a key={phone} href={`tel:${phone.replace(/[^\d+]/g, "")}`} className="transition hover:text-white">{phone}</a>
+                  ))}
+                </span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Mail size={15} className="shrink-0" style={{ color: YELLOW }} />
-                <span>{profile?.email || "flaxcouriers@gmail.com"}</span>
+                <a href={`mailto:${COMPANY_EMAIL}`} className="transition hover:text-white">{COMPANY_EMAIL}</a>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Clock size={15} className="shrink-0" style={{ color: YELLOW }} />
+                <span>Mon – Sat, 9:00 AM – 10:00 PM</span>
               </li>
             </ul>
           </div>

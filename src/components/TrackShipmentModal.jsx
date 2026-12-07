@@ -185,7 +185,7 @@ export default function TrackShipmentModal({ isOpen, onClose, shipment, allShipm
                 </div>
                 <div>
                   <span className="font-medium">Shipper : </span>
-                  <span>{activeShipment.sender || "Merchant Store"}</span>
+                  <span>{activeShipment.sender || "—"}</span>
                 </div>
                 <div>
                   <span className="font-medium">Consignee : </span>

@@ -1119,7 +1119,7 @@ export default function ShipmentsPage({ go }) {
                       <td className="py-3 px-3 align-top border-r border-slate-200 space-y-1">
                         <div className="flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded text-[10px] font-bold">
                           <Store size={12} className="shrink-0 text-emerald-600" />
-                          <span className="truncate">{s.sender || "Demo Store"}</span>
+                          <span className="truncate">{s.sender || "—"}</span>
                         </div>
                         <div className="text-[10px] font-mono text-slate-500">
                           <span className="block text-[9px] text-slate-400">S.ORDER#</span>

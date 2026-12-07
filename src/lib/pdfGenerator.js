@@ -4,9 +4,13 @@ import QRCode from "qrcode";
 import {
   ACTIVE_SHIPMENT_STATUSES,
   BRAND_LOGO_URL,
+  COMPANY_ADDRESS,
+  COMPANY_EMAIL,
+  COMPANY_PHONE_DISPLAY,
   FAILED_DELIVERY_STATUSES,
   RETURN_SHIPMENT_STATUSES,
 } from "./constants";
+import { formatInvoiceDate, parseMoney, summarizeLedger } from "./invoiceCalculations";
 
 // ─── Real Scannable Barcode DataURL Generator (JsBarcode) ─────────────────────
 function getBarcodeDataURL(text) {
@@ -361,19 +365,19 @@ function drawSingleAWBBlock(doc, startY, shipment, settings, qrDataUrl, barcodeD
   doc.setFont("helvetica", "bold");
   doc.text("Consignee :", C1X + 2, cy);
   doc.setFont("helvetica", "normal");
-  doc.text(shipment.cust || "MIAN ZEESHAN", C1X + 17, cy);
+  doc.text(shipment.cust || "", C1X + 17, cy);
 
   cy += 4;
   doc.setFont("helvetica", "bold");
   doc.text("Contact    :", C1X + 2, cy);
   doc.setFont("helvetica", "normal");
-  doc.text(shipment.receiverPhone || "03001015516", C1X + 17, cy);
+  doc.text(shipment.receiverPhone || "", C1X + 17, cy);
 
   cy += 4.5;
   doc.setFont("helvetica", "bold");
   doc.text("Destination:", C1X + 2, cy);
   doc.setFontSize(11);
-  doc.text((shipment.city || "FAISALABAD").toUpperCase(), C1X + 18, cy);
+  doc.text((shipment.city || "").toUpperCase(), C1X + 18, cy);
 
   cy += 5;
   doc.setFontSize(7);
@@ -462,7 +466,7 @@ function drawSingleAWBBlock(doc, startY, shipment, settings, qrDataUrl, barcodeD
   doc.setFontSize(7);
   doc.text("Address:", M + 2, Y + 4.5);
   doc.setFont("helvetica", "normal");
-  const addrStr = shipment.receiverAddress || "Sargodha Road Dawood Textile k pass Ghafoor Town 2";
+  const addrStr = shipment.receiverAddress || "";
   const wrappedAddr = doc.splitTextToSize(addrStr, 175);
   doc.text(wrappedAddr, M + 16, Y + 4.5);
 
@@ -800,7 +804,195 @@ export async function generateLoadSheet(shipments = [], settings = {}) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 3. INVOICE PDF
 // ─────────────────────────────────────────────────────────────────────────────
-export async function generateInvoicePDF(invoice, settings = {}) {
+export async function generateCustomerInvoicePDF(invoice = {}, parcels = [], customer = null, settings = {}) {
+  const companyName = settings.companyName || "Flax Couriers";
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const left = 14;
+  const right = pageWidth - 14;
+  const money = (value) => `Rs ${parseMoney(value).toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const invoiceNo = invoice.invoiceNo || invoice.id || "Invoice";
+  const customerName = customer?.company || customer?.name || invoice.customerName || invoice.cust || "Customer";
+  const ledger = summarizeLedger({
+    parcels,
+    charges: invoice,
+    deliveredCOD: invoice.deliveredCOD ?? invoice.totalCOD ?? invoice.totalCODAmount,
+  });
+  let net = invoice.netTotal != null && invoice.invoiceNo ? ledger.netTotal : (invoice.netPayable != null && !invoice.invoiceNo ? parseMoney(invoice.netPayable) : ledger.netTotal);
+  let totalDelivery = invoice.invoiceNo || invoice.customerId ? ledger.totalDelivery : parseMoney(invoice.totalDelivery ?? invoice.deliveryCharges ?? ledger.totalDelivery);
+  const deliveredCOD = invoice.invoiceNo || invoice.customerId ? ledger.deliveredCOD : parseMoney(invoice.deliveredCOD ?? invoice.totalCODAmount ?? ledger.deliveredCOD);
+
+  // Honor a manually entered total delivery charge when present
+  if (invoice.manualDelivery && invoice.totalDelivery != null && invoice.totalDelivery !== "") {
+    totalDelivery = parseMoney(invoice.totalDelivery);
+    net = Math.round((parseMoney(deliveredCOD) - totalDelivery) * 100) / 100;
+  }
+
+  await addBrandLogo(doc, settings, companyName, left, 10, 52, 18);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(18);
+  doc.setTextColor(10, 35, 66);
+  doc.text("INVOICE", right, 16, { align: "right" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(90, 100, 112);
+  doc.text(`No. ${invoiceNo}`, right, 23, { align: "right" });
+  doc.text(`Date ${formatInvoiceDate(invoice.invoiceDate || invoice.date)}`, right, 29, { align: "right" });
+  doc.text(`Status ${invoice.paymentStatus || invoice.status || "Unpaid"}`, right, 35, { align: "right" });
+
+  doc.setDrawColor(220, 225, 230);
+  doc.line(left, 42, right, 42);
+
+  doc.setFontSize(8);
+  doc.setTextColor(100, 110, 122);
+  doc.text("FROM", left, 50);
+  doc.text("BILLED TO", 110, 50);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.setTextColor(10, 35, 66);
+  doc.text(String(companyName).slice(0, 42), left, 57);
+  doc.text(String(customerName).slice(0, 42), 110, 57);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(70, 80, 92);
+  const fromLines = [COMPANY_ADDRESS, COMPANY_EMAIL, COMPANY_PHONE_DISPLAY];
+  const toLines = [
+    customer?.address || invoice.customerAddress,
+    customer?.email,
+    customer?.phone,
+    customer?.accNum || invoice.shipperAccount ? `Account #${customer?.accNum || invoice.shipperAccount}` : "",
+  ].filter(Boolean);
+  fromLines.slice(0, 3).forEach((line, index) => doc.text(String(line).slice(0, 48), left, 63 + index * 5));
+  toLines.slice(0, 4).forEach((line, index) => doc.text(String(line).slice(0, 48), 110, 63 + index * 5));
+
+  let y = 88;
+  const drawParcelHeader = () => {
+    doc.setFillColor(10, 35, 66);
+    doc.rect(left, y, right - left, 8, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(255, 255, 255);
+    doc.text("CN", left + 2, y + 5.4);
+    doc.text("Consignee", 48, y + 5.4);
+    doc.text("City", 100, y + 5.4);
+    doc.text("Status", 128, y + 5.4);
+    doc.text("COD", 162, y + 5.4, { align: "right" });
+    doc.text("Delivery", right - 2, y + 5.4, { align: "right" });
+    y += 8;
+  };
+
+  drawParcelHeader();
+  const rows = parcels.length ? parcels : [];
+  if (rows.length === 0) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(120, 128, 138);
+    y += 8;
+    doc.text("No parcels on this invoice.", left + 2, y);
+    y += 6;
+  }
+
+  rows.forEach((parcel) => {
+    if (y > pageHeight - 70) {
+      doc.addPage();
+      y = 16;
+      drawParcelHeader();
+    }
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(35, 45, 58);
+    const cn = String(parcel.id || parcel.trackingNo || parcel.trackingId || "-").slice(0, 18);
+    const consignee = String(parcel.cust || parcel.recipient || parcel.consignee || "-").slice(0, 26);
+    const city = String(parcel.city || "-").slice(0, 14);
+    const status = String(parcel.status || "-").slice(0, 16);
+    doc.text(cn, left + 2, y + 5);
+    doc.text(consignee, 48, y + 5);
+    doc.text(city, 100, y + 5);
+    doc.text(status, 128, y + 5);
+    doc.text(money(parcel.codAmount ?? parcel.cod), 162, y + 5, { align: "right" });
+    doc.text(money(parcel.deliveryCharges ?? parcel.deliveryCharge), right - 2, y + 5, { align: "right" });
+    y += 7;
+  });
+
+  y += 6;
+  if (y > pageHeight - 80) {
+    doc.addPage();
+    y = 20;
+  }
+
+  const ledgerRows = [
+    ["Delivered COD", money(deliveredCOD)],
+    ["Parcel delivery charges", money(ledger.parcelDelivery)],
+    ["Insurance", money(invoice.insurance)],
+    ["MTD", money(invoice.mtd)],
+    ["VAS", money(invoice.vas)],
+    ["GST", money(invoice.gst)],
+    ["WHT IT", money(invoice.whtIT)],
+    ["WHT ST", money(invoice.whtST)],
+    ["Flyer", money(invoice.flyer)],
+    ["Fuel", money(invoice.fuel)],
+    ["Trade discount", money(invoice.tradeDiscount)],
+    ["Other charges", money(invoice.otherCharges)],
+    ["Other discount", money(invoice.otherDiscount)],
+  ];
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  doc.setTextColor(10, 35, 66);
+  doc.text("Ledger", left, y);
+  y += 4;
+  ledgerRows.forEach(([label, amount]) => {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(70, 80, 92);
+    doc.text(label, left, y + 5);
+    doc.text(amount, 110, y + 5, { align: "right" });
+    y += 6;
+  });
+
+  y += 2;
+  doc.setDrawColor(220, 225, 230);
+  doc.line(left, y, 112, y);
+  y += 7;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(10);
+  doc.setTextColor(10, 35, 66);
+  doc.text("Total delivery charges", left, y);
+  doc.text(money(totalDelivery), 110, y, { align: "right" });
+  y += 8;
+  doc.setFontSize(12);
+  doc.setTextColor(net < 0 ? 185 : 10, net < 0 ? 28 : 35, net < 0 ? 28 : 66);
+  doc.text(net < 0 ? "Amount due from shipper" : "Net payable", left, y);
+  doc.text(money(Math.abs(net)), 110, y, { align: "right" });
+
+  if (invoice.note) {
+    y += 10;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.setTextColor(10, 35, 66);
+    doc.text("Note", left, y);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(70, 80, 92);
+    const noteLines = doc.splitTextToSize(String(invoice.note), right - left);
+    doc.text(noteLines.slice(0, 6), left, y + 5);
+  }
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.setTextColor(110, 120, 132);
+  doc.text(companyName, left, pageHeight - 12);
+  doc.text("Thank you for shipping with us.", right, pageHeight - 12, { align: "right" });
+
+  const safeNo = String(invoiceNo).replace(/[^\w-]+/g, "_");
+  doc.save(`Invoice_${safeNo}.pdf`);
+}
+
+export async function generateInvoicePDF(invoice, settings = {}, parcels = []) {
+  if (invoice?.invoiceNo || invoice?.customerId) {
+    return generateCustomerInvoicePDF(invoice, parcels, null, settings);
+  }
   const companyName = settings.companyName || "Flax Couriers";
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const left = 15;
@@ -1358,8 +1550,8 @@ export async function generateReturnSheetPDF(sheet = {}, settings = {}) {
     doc.roundedRect(left, metaY, contentWidth, 20, 2, 2, "FD");
 
     const metaItems = [
-      ["Rider", sheet.riderName || "—"],
-      ["Phone", sheet.riderPhone || "—"],
+      ["Shipper", sheet.shipperName || sheet.riderName || "—"],
+      ["Phone", sheet.shipperPhone || sheet.riderPhone || "—"],
       ["Branch", sheet.branch || "—"],
       ["Origin", sheet.origin || "—"],
       ["Area", sheet.area || "—"],
@@ -1513,8 +1705,8 @@ export async function generateReturnSheetPDF(sheet = {}, settings = {}) {
     doc.setLineWidth(0.3);
     doc.roundedRect(left, metaY, contentWidth, 20, 2, 2, "FD");
     const metaItems = [
-      ["Rider", sheet.riderName || "—"],
-      ["Phone", sheet.riderPhone || "—"],
+      ["Shipper", sheet.shipperName || sheet.riderName || "—"],
+      ["Phone", sheet.shipperPhone || sheet.riderPhone || "—"],
       ["Branch", sheet.branch || "—"],
       ["Origin", sheet.origin || "—"],
       ["Area", sheet.area || "—"],

@@ -23,9 +23,12 @@ import PickupSheetPage from "./pages/PickupSheetPage";
 import ThirdPartyRidersPage from "./pages/ThirdPartyRidersPage";
 import DeliverySheetsPage from "./pages/DeliverySheetsPage";
 import DeliverySheetPreview from "./pages/DeliverySheetPreview";
+import DeliveryStatusPage from "./pages/DeliveryStatusPage";
 import CustomersPage from "./pages/CustomersPage";
 import CODPage from "./pages/CODPage";
 import Invoices from "./pages/Invoices";
+import InvoiceListPage from "./pages/InvoiceListPage";
+import InvoiceFormPage from "./pages/InvoiceFormPage";
 import Reports from "./pages/Reports";
 import ActivityLogsPage from "./pages/ActivityLogsPage";
 import ReturnSheetsPage from "./pages/ReturnSheetsPage";
@@ -41,12 +44,6 @@ import ApiIntegration from "./pages/ApiIntegration";
 import SupportTickets from "./pages/SupportTickets";
 import SettingsPage from "./pages/SettingsPage";
 import ProfilePage from "./pages/ProfilePage";
-import FinanceDashboard from "./pages/FinanceDashboard";
-import RateCardsPage from "./pages/RateCardsPage";
-import PaymentsPage from "./pages/PaymentsPage";
-import CODSettlementsPage from "./pages/CODSettlementsPage";
-import CreditNotesPage from "./pages/CreditNotesPage";
-import RiderSettlementsPage from "./pages/RiderSettlementsPage";
 import CommandPalette from "./components/CommandPalette";
 import AreaPage from "./pages/AreaPage";
 import ReasonsPage from "./pages/ReasonsPage";
@@ -62,12 +59,15 @@ const PAGE_PATHS = {
   "pickup-sheet": "/pickup-sheet",
   "third-party-riders": "/third-party-riders",
   "delivery-sheets": "/delivery-sheets",
+  "delivery-status": "/delivery-status",
   track: "/track",
   pickups: "/pickups",
   customers: "/customers",
   "signup-requests": "/signup-requests",
   cod: "/cod",
   invoices: "/invoices",
+  "invoices/add": "/invoices/add",
+  "invoices/edit": "/invoices/:id/edit",
   reports: "/reports",
   "activity-logs": "/activity-logs",
   "return-sheets": "/return-sheets",
@@ -75,12 +75,6 @@ const PAGE_PATHS = {
   support: "/support",
   settings: "/settings",
   profile: "/profile",
-  finance: "/finance",
-  "rate-cards": "/rate-cards",
-  payments: "/payments",
-  "cod-settlements": "/cod-settlements",
-  "credit-notes": "/credit-notes",
-  "rider-settlements": "/rider-settlements",
 };
 
 function LoadingScreen({ logoUrl }) {
@@ -272,6 +266,10 @@ export default function App() {
             element={userRole === "admin" ? <DeliverySheetPreview /> : <Navigate to="/shipments" replace />}
           />
           <Route
+            path="delivery-status"
+            element={userRole === "admin" ? <DeliveryStatusPage /> : <Navigate to="/shipments" replace />}
+          />
+          <Route
             path="customers"
             element={userRole === "admin" ? <CustomersPage go={go} /> : <Navigate to="/shipments" replace />}
           />
@@ -280,25 +278,36 @@ export default function App() {
             element={userRole === "admin" ? <SignupRequestsPage /> : <Navigate to="/shipments" replace />}
           />
           <Route path="cod" element={<CODPage go={go} />} />
-          <Route path="invoices" element={<Invoices go={go} />} />
+          <Route path="invoices" element={userRole === "admin" ? <InvoiceListPage /> : <Invoices go={go} />} />
           <Route
-            path="invoices/:shipperId"
-            element={userRole === "admin" ? <Invoices go={go} /> : <Navigate to="/invoices" replace />}
+            path="invoices/add"
+            element={userRole === "admin" ? <InvoiceFormPage /> : <Navigate to="/invoices" replace />}
           />
+          <Route
+            path="invoices/:id/edit"
+            element={userRole === "admin" ? <InvoiceFormPage /> : <Navigate to="/invoices" replace />}
+          />
+          <Route
+            path="invoices/:id/view"
+            element={userRole === "admin" ? <InvoiceFormPage readOnly /> : <Navigate to="/invoices" replace />}
+          />
+          <Route path="invoices/:shipperId" element={userRole === "admin" ? <Invoices go={go} /> : <Navigate to="/invoices" replace />} />
           <Route path="reports" element={<Reports go={go} />} />
-          <Route path="finance" element={userRole === "admin" ? <FinanceDashboard go={go} /> : <Navigate to="/shipments" replace />} />
-          <Route path="rate-cards" element={userRole === "admin" ? <RateCardsPage go={go} /> : <Navigate to="/shipments" replace />} />
-          <Route path="payments" element={userRole === "admin" ? <PaymentsPage go={go} /> : <Navigate to="/shipments" replace />} />
-          <Route path="cod-settlements" element={userRole === "admin" ? <CODSettlementsPage go={go} /> : <Navigate to="/shipments" replace />} />
-          <Route path="credit-notes" element={userRole === "admin" ? <CreditNotesPage go={go} /> : <Navigate to="/shipments" replace />} />
-          <Route path="rider-settlements" element={userRole === "admin" ? <RiderSettlementsPage /> : <Navigate to="/shipments" replace />} />
           <Route
             path="activity-logs"
             element={userRole === "admin" ? <ActivityLogsPage /> : <Navigate to="/shipments" replace />}
           />
           <Route
             path="return-sheets"
-            element={userRole === "admin" ? <ReturnSheetsPage /> : <Navigate to="/shipments" replace />}
+            element={userRole === "admin" ? <ReturnSheetsPage initialMode="list" /> : <Navigate to="/shipments" replace />}
+          />
+          <Route
+            path="return-sheets/new"
+            element={userRole === "admin" ? <ReturnSheetsPage initialMode="new" /> : <Navigate to="/shipments" replace />}
+          />
+          <Route
+            path="return-sheets/:sheetDocId"
+            element={userRole === "admin" ? <ReturnSheetsPage initialMode="edit" /> : <Navigate to="/shipments" replace />}
           />
           <Route
             path="integrations/api"

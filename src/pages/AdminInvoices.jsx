@@ -16,7 +16,11 @@ import Card from "../components/ui/Card";
 import Field from "../components/ui/Field";
 import { StatusPill } from "../components/ui/Badge";
 import { AppContext } from "../context/AppContext";
-import { generateInvoicePDF } from "../lib/pdfGenerator";
+import { generateInvoicePDF, generateCustomerInvoicePDF } from "../lib/pdfGenerator";
+import {
+  resolveInvoiceParcels,
+  findInvoiceCustomer,
+} from "../lib/invoiceCalculations";
 import { inputCls } from "../lib/constants";
 
 const getShipperKey = (shipper) =>
@@ -215,7 +219,12 @@ const INVOICE_NEXT_ACTIONS = {
 };
 
 function InvoiceHistory({ invoices, settings, shipperId, onUpdateStatus }) {
-  const { updateInvoiceStatus: ctxUpdateInvoiceStatus } = useContext(AppContext);
+  const {
+    updateInvoiceStatus: ctxUpdateInvoiceStatus,
+    shipments = [],
+    invoiceParcels = [],
+    customers = [],
+  } = useContext(AppContext);
   const history = shipperId ? invoices.filter((invoice) => invoice.shipperId === shipperId) : invoices;
   if (history.length === 0) return null;
   const updateStatus = onUpdateStatus || ctxUpdateInvoiceStatus;
@@ -267,7 +276,24 @@ function InvoiceHistory({ invoices, settings, shipperId, onUpdateStatus }) {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => generateInvoicePDF(invoice, settings)}
+                        onClick={async () => {
+                          try {
+                            const parcels = resolveInvoiceParcels(invoice, shipments, invoiceParcels);
+                            if (invoice.invoiceNo || invoice.customerId) {
+                              await generateCustomerInvoicePDF(
+                                invoice,
+                                parcels,
+                                findInvoiceCustomer(invoice, customers),
+                                settings
+                              );
+                            } else {
+                              await generateInvoicePDF(invoice, settings, parcels);
+                            }
+                          } catch (error) {
+                            console.error("Failed to generate invoice PDF:", error);
+                            window.alert("Could not generate the invoice PDF. Please try again.");
+                          }
+                        }}
                         className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-[#0A2342]"
                         title={`Download ${invoice.id}`}
                         aria-label={`Download invoice ${invoice.id}`}

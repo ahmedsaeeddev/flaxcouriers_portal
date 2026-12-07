@@ -7,7 +7,8 @@ import Field from "../components/ui/Field";
 import { StatusPill } from "../components/ui/Badge";
 import { AppContext } from "../context/AppContext";
 import { inputCls, SHIPMENT_STATUS_OPTIONS } from "../lib/constants";
-import { generateInvoicePDF, generateShipmentInvoicePDF } from "../lib/pdfGenerator";
+import { generateInvoicePDF, generateShipmentInvoicePDF, generateCustomerInvoicePDF } from "../lib/pdfGenerator";
+import { resolveInvoiceParcels } from "../lib/invoiceCalculations";
 import AdminInvoices from "./AdminInvoices";
 
 function getLocalDateKey(date) {
@@ -48,15 +49,17 @@ function invoiceBelongsToShipper(invoice, shipper) {
   if (!invoice || !shipper) return false;
   const selfKey = getShipperKey(shipper);
   if (invoice.shipperId && selfKey && invoice.shipperId === selfKey) return true;
-  const invAcc = String(invoice.shipperAccount || "").trim();
+  const invCustId = String(invoice.customerId || "").trim();
+  if (invCustId && selfKey && invCustId === selfKey) return true;
+  const invAcc = String(invoice.shipperAccount || invoice.accountNumber || "").trim();
   const selfAcc = String(shipper.accNum || "").trim();
   if (invAcc && selfAcc && invAcc === selfAcc) return true;
-  const invCust = String(invoice.cust || "").trim().toLowerCase();
-  if (!invCust) return false;
-  return [shipper.name, shipper.company]
+  const selfNames = [shipper.name, shipper.company]
     .map((name) => String(name || "").trim().toLowerCase())
-    .filter(Boolean)
-    .includes(invCust);
+    .filter(Boolean);
+  const invCust = String(invoice.cust || invoice.customerName || "").trim().toLowerCase();
+  if (!invCust) return false;
+  return selfNames.includes(invCust);
 }
 
 function ClientInvoices() {
@@ -68,6 +71,7 @@ function ClientInvoices() {
     settings,
     userRole,
     userShipments,
+    invoiceParcels = [],
     currentShipper,
   } = useContext(AppContext);
   const [searchValue, setSearchValue] = useState("");
@@ -113,10 +117,9 @@ function ClientInvoices() {
 
   const filteredInvoices = userInvoices.filter((r) => {
     const searchLower = searchValue.toLowerCase();
-    return (
-      (r.id && r.id.toLowerCase().includes(searchLower)) ||
-      (r.cust && r.cust.toLowerCase().includes(searchLower))
-    );
+    return [r.id, r.invoiceNo, r.cust, r.customerName]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(searchLower));
   });
 
   const invoiceShipments = (userShipments || []).filter(
@@ -201,18 +204,34 @@ function ClientInvoices() {
         columns={["Invoice", "Customer", "Amount", "Status", "Date", "Actions"]}
         rows={filteredInvoices}
         renderRow={(r, i) => (
-          <tr key={r.id || i} className="border-b border-slate-50 hover:bg-slate-50/60 transition-colors">
-            <td className="py-3.5 font-semibold text-[#0A2342] pr-4">{r.id}</td>
-            <td className="py-3.5 text-slate-600 pr-4">{r.cust}</td>
-            <td className="py-3.5 text-slate-500 pr-4">{r.amount}</td>
-            <td className="py-3.5 pr-4">
-              <StatusPill s={r.status === "Paid" ? "Delivered" : "Pending"} />
+          <tr key={r._docId || r.id || i} className="border-b border-slate-50 hover:bg-slate-50/60 transition-colors">
+            <td className="py-3.5 font-semibold text-[#0A2342] pr-4">{r.invoiceNo || r.id}</td>
+            <td className="py-3.5 text-slate-600 pr-4">{r.cust || r.customerName}</td>
+            <td className="py-3.5 text-slate-500 pr-4">
+              {r.amount || (r.netTotal != null ? `Rs ${Number(r.netTotal).toLocaleString()}` : "—")}
             </td>
-            <td className="py-3.5 text-slate-400 pr-4">{r.date}</td>
+            <td className="py-3.5 pr-4">
+              <StatusPill s={(r.paymentStatus || r.status) === "Paid" ? "Delivered" : "Pending"} />
+            </td>
+            <td className="py-3.5 text-slate-400 pr-4">
+              {r.date || (r.invoiceDate ? new Date(r.invoiceDate).toLocaleDateString() : "—")}
+            </td>
             <td className="py-3.5">
               <div className="flex items-center gap-1.5">
                 <button
-                  onClick={() => generateInvoicePDF(r, settings)}
+                  onClick={async () => {
+                    try {
+                      const parcels = resolveInvoiceParcels(r, userShipments || [], invoiceParcels);
+                      if (r.invoiceNo || r.customerId) {
+                        await generateCustomerInvoicePDF(r, parcels, currentShipper, settings);
+                      } else {
+                        await generateInvoicePDF(r, settings, parcels);
+                      }
+                    } catch (error) {
+                      console.error("Failed to generate invoice PDF:", error);
+                      alert("Could not generate the invoice PDF. Please try again.");
+                    }
+                  }}
                   className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-[#0A2342] transition-colors"
                   title="Download Official Invoice PDF"
                 >
@@ -220,8 +239,10 @@ function ClientInvoices() {
                 </button>
                 <button
                   onClick={() => {
-                    if (confirm(`Delete invoice ${r.id}?`)) {
-                      deleteInvoice(r.id);
+                    if (confirm(`Delete invoice ${r.invoiceNo || r.id}?`)) {
+                      deleteInvoice(r._docId || r.id).catch((error) => {
+                        alert(error?.message || "Could not delete this invoice.");
+                      });
                     }
                   }}
                   className="p-1.5 hover:bg-red-50 rounded-lg text-slate-400 hover:text-red-600 transition-colors"

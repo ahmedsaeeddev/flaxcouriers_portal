@@ -53,6 +53,42 @@ const formatFullRupees = (val) => {
 };
 
 const parseAmount = (value) => Number(String(value || 0).replace(/[^\d.-]/g, "")) || 0;
+
+// Shipper customers are the accounts that own shipments (role client/shipper
+// or an account number). Receiver-only customers are excluded.
+const isShipperCustomer = (customer) =>
+  Boolean(customer) &&
+  (customer.role === "client" || customer.role === "shipper" || Boolean(customer.accNum));
+
+const findShipperCustomer = (customers, shipperId) =>
+  (customers || []).find(
+    (customer) =>
+      isShipperCustomer(customer) &&
+      String(customer._docId || "") === String(shipperId || "")
+  ) || null;
+
+// A parcel belongs to a shipper when the shipment's sender account/email/name
+// matches the shipper customer record.
+const shipmentMatchesShipper = (shipment, shipper) => {
+  if (!shipment || !shipper) return false;
+  const shipmentAccount = String(shipment.shipperAccNum || "").trim().toLowerCase();
+  const shipperAccount = String(shipper.accNum || "").trim().toLowerCase();
+  if (shipmentAccount && shipperAccount && shipmentAccount === shipperAccount) return true;
+
+  const shipmentEmail = String(shipment.senderEmail || "").trim().toLowerCase();
+  const shipperEmail = String(shipper.email || "").trim().toLowerCase();
+  if (shipmentEmail && shipperEmail && shipmentEmail === shipperEmail) return true;
+
+  if (shipmentAccount || shipmentEmail) return false;
+  const sender = String(shipment.sender || "").trim().toLowerCase();
+  return Boolean(
+    sender &&
+    [shipper.name, shipper.company]
+      .map((name) => String(name || "").trim().toLowerCase())
+      .filter(Boolean)
+      .includes(sender)
+  );
+};
 const DELIVERY_ATTEMPT_RESULT_STATUSES = new Set([
   ...FAILED_DELIVERY_STATUSES,
   "Delivered",
@@ -111,6 +147,8 @@ export function AppProvider({ children }) {
   const [returnSheets, setReturnSheets] = useState([]);
   const [pickups, setPickups] = useState([]);
   const [invoices, setInvoices] = useState([]);
+  const [invoiceParcels, setInvoiceParcels] = useState([]);
+  const [invoiceAttachments, setInvoiceAttachments] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [areas, setAreas] = useState([]);
   const [notifications, setNotifications] = useState([]);
@@ -140,6 +178,31 @@ export function AppProvider({ children }) {
     declaredValueFeePercent: 0.5,
     taxRate: 0,
     defaultPaymentTerms: 15,
+    // Dashboard configuration
+    dashboard: {
+      tplCouriers: [
+        { id: "self", name: "Self / Own Fleet", logo: null, active: true },
+        { id: "tcs", name: "TCS Courier", logo: "/logos/tcs.png", active: true },
+        { id: "leopard", name: "Leopard", logo: "/logos/leopard.png", active: true },
+        { id: "postex", name: "PostEx", logo: "/logos/postex.png", active: true },
+        { id: "trax", name: "Trax Sonic", logo: "/logos/trax.png", active: true },
+      ],
+      statusConfig: [],
+      agingBuckets: [
+        { key: "0", label: "0-DAY", minDays: 0, maxDays: 0 },
+        { key: "1-2", label: "1-2-DAYS", minDays: 1, maxDays: 2 },
+        { key: "3-4", label: "3-4-DAYS", minDays: 3, maxDays: 4 },
+        { key: "5-6", label: "5-6-DAYS", minDays: 5, maxDays: 6 },
+        { key: "7-8", label: "7-8-DAYS", minDays: 7, maxDays: 8 },
+        { key: "9+", label: "9+-DAYS", minDays: 9, maxDays: 999 },
+      ],
+      finalStatuses: [],
+      slaWeights: {
+        delivery: 0.6,
+        return: 0.25,
+        aging: 0.15,
+      },
+    },
   });
   const [rateCards, setRateCards] = useState([]);
   const [shipmentCharges, setShipmentCharges] = useState([]);
@@ -151,8 +214,8 @@ export function AppProvider({ children }) {
   const [profile, setProfile] = useState({
     name: "Operations Admin",
     email: "flaxcouriers@gmail.com",
-    phone: "+92 31-1234-8744 · +92 341-7901147",
-    address: "Office # 431/C, Tariq Road, PECHS Block # 2, Liberty Signal, Near Jama Masjid Al-Mamoor, Karachi",
+    phone: "+92 31-1234-8744 · +92 341-790117",
+    address: "Office # 431 / C, P.E.C.H.S Block 2, Tariq Road, Karachi",
     photoUrl: "",
   });
   // Persist role across page refreshes
@@ -311,6 +374,26 @@ export function AppProvider({ children }) {
 
         unsubs.push(
           onSnapshot(
+            collection(db, "invoiceParcels"),
+            (snap) => {
+              setInvoiceParcels(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            collection(db, "invoiceAttachments"),
+            (snap) => {
+              setInvoiceAttachments(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
             collection(db, "tickets"),
             (snap) => {
               setTickets(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
@@ -357,7 +440,20 @@ export function AppProvider({ children }) {
           onSnapshot(
             doc(db, "settings", "global"),
             (d) => {
-              if (d.exists()) setSettings((prev) => ({ ...prev, ...d.data() }));
+              if (d.exists()) {
+                const data = d.data();
+                // Merge dashboard config with defaults if not present
+                const mergedDashboard = {
+                  ...settings.dashboard,
+                  ...(data.dashboard || {}),
+                  tplCouriers: data.dashboard?.tplCouriers || settings.dashboard.tplCouriers,
+                  statusConfig: data.dashboard?.statusConfig || settings.dashboard.statusConfig,
+                  agingBuckets: data.dashboard?.agingBuckets || settings.dashboard.agingBuckets,
+                  finalStatuses: data.dashboard?.finalStatuses || settings.dashboard.finalStatuses,
+                  slaWeights: data.dashboard?.slaWeights || settings.dashboard.slaWeights,
+                };
+                setSettings((prev) => ({ ...prev, ...data, dashboard: mergedDashboard }));
+              }
             },
             onError
           )
@@ -555,11 +651,11 @@ export function AppProvider({ children }) {
       deliveryCharges: Number(shipmentData.deliveryCharges) || 0,
       deliveryAttempt: Number(shipmentData.deliveryAttempt) || 0,
       date: dateStr,
-      sender: shipmentData.senderName || currentShipper?.name || (userRole === "admin" ? "" : currentUser?.displayName || "Merchant Store"),
+      sender: shipmentData.senderName || currentShipper?.name || (userRole === "admin" ? "" : currentUser?.displayName || ""),
       senderEmail: shipmentData.senderEmail || currentShipper?.email || (userRole === "admin" ? "" : currentUser?.email || ""),
       shipperAccNum: shipmentData.shipperAccNum || currentShipper?.accNum || "",
-      senderPhone: shipmentData.senderPhone || currentShipper?.phone || (userRole === "admin" ? "" : "0300-1112223"),
-      senderAddress: shipmentData.senderAddress || currentShipper?.address || (userRole === "admin" ? "" : "Shop 4, Tariq Road, Karachi"),
+      senderPhone: shipmentData.senderPhone || currentShipper?.phone || (userRole === "admin" ? "" : ""),
+      senderAddress: shipmentData.senderAddress || currentShipper?.address || (userRole === "admin" ? "" : ""),
       receiverPhone: shipmentData.receiverPhone || "",
       receiverAddress: shipmentData.receiverAddress || "",
       weight: parseFloat(shipmentData.weight) || 1.0,
@@ -614,6 +710,7 @@ export function AppProvider({ children }) {
       await updateDoc(doc(db, "customers", existingCustomer._docId), {
         orders: (existingCustomer.orders || 0) + 1,
         cod: `Rs ${(currentCodNum + newCodNum).toLocaleString()}`,
+        type: existingCustomer.type || "customer", // Preserve existing type
       });
     } else {
       await addDoc(collection(db, "customers"), {
@@ -622,6 +719,7 @@ export function AppProvider({ children }) {
         city: newShipment.city,
         orders: 1,
         cod: newShipment.cod,
+        type: "customer", // Mark as receiver customer, not shipper
       });
     }
 
@@ -649,7 +747,7 @@ export function AppProvider({ children }) {
         orderId: binding.orderId,
         apiTrackingNo: binding.apiTrackingNo,
         trackingAliases: binding.trackingAliases,
-        cust: s.receiverName || "Walkin Customer",
+        cust: s.receiverName || "",
         city: s.city || "Karachi",
         status: "Booked",
         statusProgress: 0,
@@ -657,7 +755,7 @@ export function AppProvider({ children }) {
         deliveryCharges: Number(s.deliveryCharges) || 0,
         deliveryAttempt: Number(s.deliveryAttempt) || 0,
         date: dateStr,
-        sender: s.senderName || currentShipper?.name || "Merchant Store",
+        sender: s.senderName || currentShipper?.name || "",
         senderEmail: currentUser?.email || s.senderEmail || "",
         shipperAccNum: currentShipper?.accNum || s.shipperAccNum || "",
         senderPhone: s.senderPhone || "",
@@ -1291,77 +1389,21 @@ export function AppProvider({ children }) {
     });
   };
 
-  // Immediately persist a single parcel's delivery outcome so shipment
-  // tracking updates the moment the status changes (no need to save the sheet).
-  const updateSheetParcelStatus = async (sheetDocId, shipmentId, status) => {
-    if (userRole !== "admin") throw new Error("Only an admin can update delivery sheets.");
-    const sheet = deliverySheets.find((item) => item._docId === sheetDocId);
-    if (!sheet) throw new Error("Delivery sheet could not be found.");
-    if (sheet.status === "Close") throw new Error("Closed delivery sheets are read-only.");
-    if (!DELIVERY_SHEET_OUTCOME_STATUSES.includes(status)) {
-      throw new Error(`Status ${status} is not valid for delivery sheet parcels.`);
-    }
-    const parcel = (sheet.parcels || []).find((item) => item.shipmentId === shipmentId);
-    if (!parcel) throw new Error(`Parcel ${shipmentId} is not on this delivery sheet.`);
-
-    const shipment = shipments.find((item) => item.id === shipmentId);
-    if (!shipment || !shipment._docId) throw new Error(`Parcel ${shipmentId} could not be found.`);
-    const timelineHasStatus = (shipment.timeline || []).some(
-      (event) => event.t === status && event.done
-    );
-    if (parcel.status === status && shipment.status === status && timelineHasStatus) return;
-
-    const nextProgress = getShipmentStatusProgress(status);
-    const currentProgress = getShipmentProgress(shipment);
-    const bothDeliveryOutcomes =
-      DELIVERY_SHEET_OUTCOME_STATUSES.includes(parcel.status) &&
-      DELIVERY_SHEET_OUTCOME_STATUSES.includes(shipment.status);
-    if (nextProgress !== null && nextProgress < currentProgress && !bothDeliveryOutcomes) {
-      throw new Error(`Parcel ${shipmentId} cannot be moved back to an earlier status.`);
-    }
-
-    const now = Date.now();
-    const dateTime = new Date(now).toLocaleString();
-    const deliveryAttempt = Math.max(Number(parcel.deliveryAttempt) || 0, Number(shipment.deliveryAttempt) || 0) +
-      (["Out for Delivery", "Delivery in Progress"].includes(shipment.status) &&
-        DELIVERY_ATTEMPT_RESULT_STATUSES.has(status) ? 1 : 0);
-    const updatedParcels = (sheet.parcels || []).map((item) =>
-      item.shipmentId === shipmentId ? { ...item, status, deliveryAttempt } : item
-    );
-
-    const batch = writeBatch(db);
-    batch.update(doc(db, "deliverySheets", sheetDocId), {
-      parcels: updatedParcels,
-      updatedAt: now,
-      history: [
-        ...(sheet.history || []),
-        { action: `Parcel ${shipmentId} marked ${status}`, dateTime, status },
-      ],
-    });
-    batch.update(doc(db, "shipments", shipment._docId), {
-      status,
-      statusProgress: Math.max(currentProgress, nextProgress ?? currentProgress),
-      deliverySheetId: sheet.id,
-      deliveryAttempt,
-      timeline: applyStatusToTimeline(shipment.timeline, status, dateTime, parcel.reason, now),
-    });
-    await batch.commit();
-    await addNotification(`Parcel ${shipmentId} marked ${status}.`);
-    await logActivity({
-      actionType: "UPDATE",
-      objectType: "DeliverySheet",
-      objectId: sheet.id,
-      objectRepr: `${sheet.id} / ${shipmentId}`,
-      details: { parcel: shipmentId, status },
-    });
-  };
-
   const createReturnSheet = async (sheetData) => {
     if (userRole !== "admin") throw new Error("Only an admin can create return sheets.");
-    const rider = thirdPartyRiders.find(
-      (item) => item._docId === sheetData.riderId && item.active !== false
-    );
-    if (!rider) throw new Error("Select an active third-party rider.");
+
+    // Return sheets are assigned to a shipper (customer account). Legacy sheets
+    // may still carry a third-party rider id — accept those for compatibility.
+    const shipper = findShipperCustomer(customers, sheetData.shipperId);
+    const legacyRider = shipper
+      ? null
+      : thirdPartyRiders.find(
+          (item) => item._docId === (sheetData.shipperId || sheetData.riderId) && item.active !== false
+        );
+    if (!shipper && !legacyRider) {
+      throw new Error("Select a valid shipper for this return sheet.");
+    }
+    const assigneeIsShipper = Boolean(shipper);
 
     const requestedIds = [...new Set((sheetData.parcels || []).map((parcel) => parcel.shipmentId))];
     if (requestedIds.length === 0) throw new Error("Add at least one parcel to the return sheet.");
@@ -1382,6 +1424,11 @@ export function AppProvider({ children }) {
         throw new Error(`Parcel ${shipmentId} is not eligible for return (${shipment.status}).`);
       }
       if (assignedIds.has(shipmentId)) throw new Error(`Parcel ${shipmentId} is already assigned to an open sheet.`);
+      if (assigneeIsShipper && !shipmentMatchesShipper(shipment, shipper)) {
+        throw new Error(
+          `Parcel ${shipmentId} does not belong to ${shipper.company || shipper.name || "the selected shipper"}.`
+        );
+      }
       return shipment;
     });
 
@@ -1434,10 +1481,13 @@ export function AppProvider({ children }) {
 
     const sheet = {
       id: sheetId,
-      riderId: rider._docId,
-      riderName: rider.name,
-      riderPhone: rider.phone,
-      branch: String(sheetData.branch || rider.branch || ""),
+      shipperId: assigneeIsShipper ? String(shipper._docId || "") : "",
+      shipperName: assigneeIsShipper ? String(shipper.company || shipper.name || "") : "",
+      shipperPhone: assigneeIsShipper ? String(shipper.phone || "") : "",
+      riderId: assigneeIsShipper ? "" : legacyRider._docId,
+      riderName: assigneeIsShipper ? "" : legacyRider.name,
+      riderPhone: assigneeIsShipper ? "" : legacyRider.phone,
+      branch: String(sheetData.branch || (assigneeIsShipper ? shipper.branch : legacyRider.branch) || ""),
       origin: String(sheetData.origin || ""),
       area: String(sheetData.area || ""),
       date: String(sheetData.date || new Date().toISOString().slice(0, 10)),
@@ -1472,13 +1522,13 @@ export function AppProvider({ children }) {
     await batch.commit();
     const createdSheet = { ...sheet, _docId: sheetRef.id };
     setReturnSheets((current) => [createdSheet, ...current.filter((item) => item._docId !== sheetRef.id)]);
-    await addNotification(`Return sheet ${sheetId} opened for ${rider.name}.`);
+    await addNotification(`Return sheet ${sheetId} opened for ${assigneeIsShipper ? (shipper.company || shipper.name) : legacyRider.name}.`);
     await logActivity({
       actionType: "CREATE",
       objectType: "ReturnSheet",
       objectId: sheetId,
       objectRepr: sheetId,
-      details: { rider: rider.name, parcels: parcels.length, totalCOD: sheet.totalCOD },
+      details: { assignee: assigneeIsShipper ? (shipper.company || shipper.name) : legacyRider.name, parcels: parcels.length, totalCOD: sheet.totalCOD },
     });
     return createdSheet;
   };
@@ -1552,11 +1602,32 @@ export function AppProvider({ children }) {
     const nextIds = new Set(parcelIds);
     const removedIds = [...previousIds].filter((id) => !nextIds.has(id));
 
-    const nextRiderId = updates.riderId || sheet.riderId;
-    const nextRider = thirdPartyRiders.find(
-      (item) => item._docId === nextRiderId && item.active !== false
-    );
-    if (!nextRider) throw new Error("Select an active third-party rider.");
+    // Return sheets are assigned to a shipper customer; legacy sheets may still
+    // reference a third-party rider, which remains supported for compatibility.
+    const nextShipperId = updates.shipperId !== undefined ? updates.shipperId : sheet.shipperId;
+    const nextRiderId = updates.riderId !== undefined ? updates.riderId : sheet.riderId;
+    const nextShipper = nextShipperId ? findShipperCustomer(customers, nextShipperId) : null;
+    const nextRider = nextShipper
+      ? null
+      : thirdPartyRiders.find(
+          (item) => item._docId === (nextShipperId || nextRiderId) && item.active !== false
+        );
+    if (!nextShipper && !nextRider) {
+      throw new Error("Select a valid shipper for this return sheet.");
+    }
+    const assigneeIsShipper = Boolean(nextShipper);
+
+    // Strict policy: every parcel on the sheet must belong to the selected shipper.
+    if (assigneeIsShipper) {
+      parcels.forEach((parcel) => {
+        const parcelShipment = shipments.find((item) => item.id === parcel.shipmentId);
+        if (parcelShipment && !shipmentMatchesShipper(parcelShipment, nextShipper)) {
+          throw new Error(
+            `Parcel ${parcel.shipmentId} does not belong to ${nextShipper.company || nextShipper.name || "the selected shipper"}.`
+          );
+        }
+      });
+    }
 
     const now = Date.now();
     const dateTime = new Date(now).toLocaleString();
@@ -1572,10 +1643,13 @@ export function AppProvider({ children }) {
     const updatedSheet = {
       ...sheet,
       ...updates,
-      riderId: nextRider._docId,
-      riderName: nextRider.name,
-      riderPhone: nextRider.phone,
-      branch: updates.branch !== undefined ? String(updates.branch) : (sheet.branch || nextRider.branch || ""),
+      shipperId: assigneeIsShipper ? String(nextShipper._docId || "") : "",
+      shipperName: assigneeIsShipper ? String(nextShipper.company || nextShipper.name || "") : "",
+      shipperPhone: assigneeIsShipper ? String(nextShipper.phone || "") : "",
+      riderId: assigneeIsShipper ? "" : nextRider._docId,
+      riderName: assigneeIsShipper ? "" : nextRider.name,
+      riderPhone: assigneeIsShipper ? "" : nextRider.phone,
+      branch: updates.branch !== undefined ? String(updates.branch) : (sheet.branch || (assigneeIsShipper ? nextShipper.branch : nextRider.branch) || ""),
       parcels: savedParcels,
       status: nextStatus,
       totalParcels: savedParcels.length,
@@ -1693,6 +1767,91 @@ export function AppProvider({ children }) {
     });
   };
 
+  // Admin override: change a shipment's delivery status and/or COD payment
+  // state at any time — including parcels sitting on closed delivery/return
+  // sheets. Matching sheet parcels are kept in sync so reconciliation stays
+  // accurate.
+  const adminUpdateShipment = async (shipmentId, { status, paymentStatus } = {}) => {
+    if (userRole !== "admin") {
+      throw new Error("Only an admin can update shipment status and payment.");
+    }
+    const shipment = shipments.find((s) => s.id === shipmentId);
+    if (!shipment || !shipment._docId) {
+      throw new Error(`Shipment ${shipmentId} could not be found.`);
+    }
+
+    const nextStatus = status && status !== shipment.status ? status : null;
+    const nextPayment = ["Paid", "Unpaid"].includes(paymentStatus) ? paymentStatus : null;
+    if (!nextStatus && !nextPayment) return;
+    if (nextStatus && !SHIPMENT_STATUS_OPTIONS.includes(nextStatus)) {
+      throw new Error(`Status ${nextStatus} is not valid.`);
+    }
+
+    const now = Date.now();
+    const dateTime = new Date(now).toLocaleString();
+    const batch = writeBatch(db);
+    const shipmentUpdate = {};
+
+    if (nextStatus) {
+      const currentProgress = getShipmentProgress(shipment);
+      const nextProgress = getShipmentStatusProgress(nextStatus);
+      shipmentUpdate.status = nextStatus;
+      shipmentUpdate.statusProgress = Math.max(currentProgress, nextProgress ?? currentProgress);
+      shipmentUpdate.timeline = applyStatusToTimeline(shipment.timeline, nextStatus, dateTime, "", now);
+      shipmentUpdate.deliveryAttempt = Math.max(0, Number(shipment.deliveryAttempt) || 0) +
+        (DELIVERY_ATTEMPT_RESULT_STATUSES.has(nextStatus) ? 1 : 0);
+    }
+    if (nextPayment) {
+      shipmentUpdate.codStatus = nextPayment === "Paid" ? "Released" : "Pending";
+      shipmentUpdate.codReleased = nextPayment === "Paid";
+    }
+    batch.update(doc(db, "shipments", shipment._docId), shipmentUpdate);
+
+    const parcelCodAmount = parseAmount(shipment.cod);
+    const historyNote = [
+      nextStatus ? `status → ${nextStatus}` : "",
+      nextPayment ? `payment → ${nextPayment}` : "",
+    ].filter(Boolean).join(", ");
+    const syncSheet = (sheet, collectionName, allowedStatuses) => {
+      if (!sheet._docId || !(sheet.parcels || []).some((parcel) => parcel.shipmentId === shipmentId)) return;
+      const parcels = sheet.parcels.map((parcel) => {
+        if (parcel.shipmentId !== shipmentId) return parcel;
+        return {
+          ...parcel,
+          ...(nextStatus && allowedStatuses.includes(nextStatus) ? { status: nextStatus } : {}),
+          ...(nextPayment
+            ? {
+                paymentStatus: nextPayment,
+                receivedAmount: nextPayment === "Paid"
+                  ? Number(parcel.codAmount) || parcelCodAmount
+                  : 0,
+              }
+            : {}),
+        };
+      });
+      batch.update(doc(db, collectionName, sheet._docId), {
+        parcels,
+        updatedAt: now,
+        history: [
+          ...(sheet.history || []),
+          { action: `Admin override: ${historyNote}`, dateTime, status: sheet.status },
+        ],
+      });
+    };
+    deliverySheets.forEach((sheet) => syncSheet(sheet, "deliverySheets", DELIVERY_SHEET_OUTCOME_STATUSES));
+    returnSheets.forEach((sheet) => syncSheet(sheet, "returnSheets", RETURN_SHEET_OUTCOME_STATUSES));
+
+    await batch.commit();
+    await addNotification(`Shipment ${shipmentId} updated by admin.`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Shipment",
+      objectId: shipmentId,
+      objectRepr: shipmentId,
+      details: { status: nextStatus, paymentStatus: nextPayment, override: true },
+    });
+  };
+
   // ── 2. PICKUPS MUTATIONS ──────────────────────────────────────────────────
 
   const addPickup = async (pickupData) => {
@@ -1781,6 +1940,7 @@ export function AppProvider({ children }) {
       orders:     0,
       cod:        "Rs 0",
       role:       "client",
+      type:       "shipper", // Mark as shipper, not receiver customer
       createdAt:  Date.now(),
     };
     await addDoc(collection(db, "customers"), newShipper);
@@ -1821,6 +1981,7 @@ export function AppProvider({ children }) {
   // ── 4. INVOICES MUTATIONS ─────────────────────────────────────────────────
 
   const generateInvoice = async (invoiceData) => {
+    if (userRole !== "admin") throw new Error("Only an admin can generate invoices.");
     const id = "INV-" + Math.floor(8800 + Math.random() * 1199);
     const amountVal = parseFloat(invoiceData.amount) || 0;
 
@@ -1880,6 +2041,7 @@ export function AppProvider({ children }) {
   };
 
   const updateInvoiceStatus = async (id, status) => {
+    if (userRole !== "admin") throw new Error("Only an admin can update invoice status.");
     const invoice = invoices.find((i) => i.id === id);
     if (!invoice || !invoice._docId) return;
     await updateDoc(doc(db, "invoices", invoice._docId), { status });
@@ -1894,6 +2056,7 @@ export function AppProvider({ children }) {
   };
 
   const approveInvoice = async (id) => {
+    if (userRole !== "admin") throw new Error("Only an admin can approve invoices.");
     const invoice = invoices.find((i) => i.id === id);
     if (!invoice || !invoice._docId) return;
     await updateDoc(doc(db, "invoices", invoice._docId), {
@@ -1913,6 +2076,7 @@ export function AppProvider({ children }) {
   };
 
   const issueInvoice = async (id) => {
+    if (userRole !== "admin") throw new Error("Only an admin can issue invoices.");
     const invoice = invoices.find((i) => i.id === id);
     if (!invoice || !invoice._docId) return;
     if (invoice.approvalStatus !== "Approved") {
@@ -1934,17 +2098,199 @@ export function AppProvider({ children }) {
   };
 
   const deleteInvoice = async (id) => {
-    const invoice = invoices.find((i) => i.id === id);
+    const invoice = invoices.find((i) => i.id === id || i._docId === id);
+    if (userRole !== "admin") {
+      // Non-admin users may only delete invoices that belong to their own account
+      const selfKey = String(currentShipper?._docId || currentShipper?.accNum || "");
+      const selfAcc = String(currentShipper?.accNum || "").trim();
+      const selfNames = [currentShipper?.name, currentShipper?.company]
+        .map((name) => String(name || "").trim().toLowerCase())
+        .filter(Boolean);
+      const belongs =
+        (invoice?.shipperId && selfKey && String(invoice.shipperId) === selfKey) ||
+        (invoice?.shipperAccount && selfAcc && String(invoice.shipperAccount).trim() === selfAcc) ||
+        selfNames.includes(String(invoice?.cust || "").trim().toLowerCase());
+      if (!invoice || !belongs) {
+        throw new Error("You can only delete your own invoices.");
+      }
+    }
     if (invoice && invoice._docId) {
-      await deleteDoc(doc(db, "invoices", invoice._docId));
-      await addNotification(`Deleted invoice ${id}`);
+      const batch = writeBatch(db);
+      batch.delete(doc(db, "invoices", invoice._docId));
+      invoiceParcels
+        .filter((link) => link.invoiceId === invoice._docId || link.invoiceId === invoice.id)
+        .forEach((link) => {
+          if (link._docId) batch.delete(doc(db, "invoiceParcels", link._docId));
+        });
+      await batch.commit();
+      await addNotification(`Deleted invoice ${invoice.invoiceNo || id}`);
       await logActivity({
         actionType: "DELETE",
         objectType: "Invoice",
         objectId: id,
-        objectRepr: id,
+        objectRepr: invoice.invoiceNo || id,
       });
     }
+  };
+
+  // ── NEW INVOICE FUNCTIONS (for detailed invoice system) ─────────────────────
+
+  const createInvoice = async (invoiceData, selectedParcels) => {
+    if (userRole !== "admin") throw new Error("Only an admin can create invoices.");
+    const batch = writeBatch(db);
+    const invoiceRef = doc(collection(db, "invoices"));
+    const parcelIds = [...new Set(
+      (selectedParcels || []).flatMap((parcel) => [parcel?._docId, parcel?.id, parcel?.trackingNo].filter(Boolean).map(String))
+    )];
+
+    const newInvoice = Object.fromEntries(
+      Object.entries({
+        ...invoiceData,
+        invoiceNo: invoiceData.invoiceNo,
+        parcelIds,
+        totalParcels: selectedParcels.length,
+        parcelCount: selectedParcels.length,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        createdBy: currentUser?.email || "",
+      }).filter(([, value]) => value !== undefined)
+    );
+
+    batch.set(invoiceRef, newInvoice);
+
+    // Link parcels to invoice so they are excluded from the next invoice
+    selectedParcels.forEach((parcel) => {
+      const parcelId = parcel.id || parcel._docId;
+      if (!parcelId) return;
+      const parcelRef = doc(collection(db, "invoiceParcels"));
+      batch.set(parcelRef, {
+        invoiceId: invoiceRef.id,
+        parcelId: String(parcelId),
+        parcelDocId: parcel._docId ? String(parcel._docId) : "",
+        trackingNo: String(parcel.id || parcel.trackingNo || ""),
+        createdAt: new Date().toISOString(),
+      });
+    });
+
+    await batch.commit();
+    await addNotification(`Invoice ${invoiceData.invoiceNo} created`);
+    await logActivity({
+      actionType: "CREATE",
+      objectType: "Invoice",
+      objectId: invoiceRef.id,
+      objectRepr: invoiceData.invoiceNo,
+      details: { customer: invoiceData.customerId, parcels: selectedParcels.length },
+    });
+
+    return invoiceRef.id;
+  };
+
+  const updateInvoice = async (invoiceId, invoiceData, selectedParcels) => {
+    if (userRole !== "admin") throw new Error("Only an admin can update invoices.");
+    const batch = writeBatch(db);
+    const invoice = invoices.find((inv) => inv._docId === invoiceId || inv.id === invoiceId);
+    const docId = invoice?._docId || invoiceId;
+    const parcelIds = [...new Set(
+      (selectedParcels || []).flatMap((parcel) => [parcel?._docId, parcel?.id, parcel?.trackingNo].filter(Boolean).map(String))
+    )];
+
+    const invoiceRef = doc(db, "invoices", docId);
+    batch.update(invoiceRef, Object.fromEntries(
+      Object.entries({
+        ...invoiceData,
+        parcelIds,
+        totalParcels: selectedParcels.length,
+        parcelCount: selectedParcels.length,
+        updatedAt: new Date().toISOString(),
+      }).filter(([, value]) => value !== undefined)
+    ));
+
+    const existingLinks = invoiceParcels.filter((ip) => ip.invoiceId === docId || ip.invoiceId === invoiceId || ip.invoiceId === invoice?.id);
+    existingLinks.forEach((link) => {
+      if (link._docId) {
+        batch.delete(doc(db, "invoiceParcels", link._docId));
+      }
+    });
+
+    selectedParcels.forEach((parcel) => {
+      const parcelId = parcel.id || parcel._docId;
+      if (!parcelId) return;
+      const parcelRef = doc(collection(db, "invoiceParcels"));
+      batch.set(parcelRef, {
+        invoiceId: docId,
+        parcelId: String(parcelId),
+        parcelDocId: parcel._docId ? String(parcel._docId) : "",
+        trackingNo: String(parcel.id || parcel.trackingNo || ""),
+        createdAt: new Date().toISOString(),
+      });
+    });
+
+    await batch.commit();
+    await addNotification(`Invoice ${invoiceData.invoiceNo} updated`);
+    await logActivity({
+      actionType: "UPDATE",
+      objectType: "Invoice",
+      objectId: invoiceId,
+      objectRepr: invoiceData.invoiceNo,
+      details: { parcels: selectedParcels.length },
+    });
+  };
+
+  const updateInvoicePaymentStatus = async (invoiceId, paymentStatus) => {
+    if (userRole !== "admin") throw new Error("Only an admin can update invoice payment status.");
+    const invoice = invoices.find((inv) => inv._docId === invoiceId || inv.id === invoiceId);
+    if (!invoice) return;
+
+    await updateDoc(doc(db, "invoices", invoice._docId || invoice.id), {
+      paymentStatus,
+      updatedAt: new Date().toISOString(),
+    });
+    await addNotification(`Invoice ${invoice.invoiceNo} marked as ${paymentStatus}`);
+  };
+
+  const bulkInvoiceAction = async (invoiceIds, action) => {
+    if (userRole !== "admin") throw new Error("Only an admin can perform bulk invoice actions.");
+    const batch = writeBatch(db);
+    let count = 0;
+
+    invoiceIds.forEach((id) => {
+      const invoice = invoices.find((inv) => inv._docId === id || inv.id === id);
+      if (!invoice) return;
+
+      if (action === "delete") {
+        batch.delete(doc(db, "invoices", invoice._docId || invoice.id));
+        invoiceParcels
+          .filter((link) => link.invoiceId === invoice._docId || link.invoiceId === invoice.id)
+          .forEach((link) => {
+            if (link._docId) batch.delete(doc(db, "invoiceParcels", link._docId));
+          });
+        count++;
+      } else if (action === "mark_paid") {
+        batch.update(doc(db, "invoices", invoice._docId || invoice.id), {
+          paymentStatus: "Paid",
+          updatedAt: new Date().toISOString(),
+        });
+        count++;
+      }
+    });
+
+    if (count > 0) {
+      await batch.commit();
+      await addNotification(`${count} invoice(s) updated`);
+    }
+  };
+
+  const addInvoiceAttachment = async (invoiceId, file) => {
+    const attachmentRef = doc(collection(db, "invoiceAttachments"));
+    await setDoc(attachmentRef, {
+      invoiceId,
+      fileName: file.name,
+      fileSize: file.size,
+      fileType: file.type,
+      uploadedAt: new Date().toISOString(),
+      uploadedBy: currentUser?.email,
+    });
+    return attachmentRef.id;
   };
 
   // ── 5. FINANCE MUTATIONS ──────────────────────────────────────────────────
@@ -2511,6 +2857,8 @@ export function AppProvider({ children }) {
         returnSheets,
         pickups,
         invoices,
+        invoiceParcels,
+        invoiceAttachments,
         tickets,
         areas,
         settings,
@@ -2543,11 +2891,11 @@ export function AppProvider({ children }) {
         updateThirdPartyRider,
         createDeliverySheet,
         updateDeliverySheet,
-        updateSheetParcelStatus,
         createReturnSheet,
         updateReturnSheet,
         updateReturnSheetParcelStatus,
         releaseCOD,
+        adminUpdateShipment,
         addPickup,
         updatePickupStatus,
         deletePickup,
@@ -2560,6 +2908,12 @@ export function AppProvider({ children }) {
         deleteInvoice,
         approveInvoice,
         issueInvoice,
+        // New Invoice Functions
+        createInvoice,
+        updateInvoice,
+        updateInvoicePaymentStatus,
+        bulkInvoiceAction,
+        addInvoiceAttachment,
         // Finance Mutations
         addRateCard,
         updateRateCard,

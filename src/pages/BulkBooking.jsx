@@ -5,10 +5,7 @@ import Button from "../components/ui/Button";
 import { AppContext } from "../context/AppContext";
 import { exportToCSV, generateAWB, generateLoadSheet, generateBarcodeSheet } from "../lib/pdfGenerator";
 
-const SAMPLE_CSV = `Receiver Name,Receiver Phone,City,Address,Area,Weight (kg),Pieces,COD Amount,Service Type,Shopify Order ID
-MIAN ZEESHAN,03001015516,Faisalabad,Sargodha Road Dawood Textile k pass Ghafoor Town 2,Ghafoor Town,1.0,1,1410,Overnight,#1001
-HASSAN NASIR,03019876543,Gujrat,Gulberg III Main Blvd,Gulberg III,0.69,1,2000,Overnight,#1002
-FAISAL,03334455667,Khairpur,Sector F-7/2 Street 10,Sector F-7/2,0.725,1,2300,Overnight,#1003`;
+const SAMPLE_CSV = `Receiver Name,Receiver Phone,City,Address,Area,Weight (kg),Pieces,COD Amount,Service Type,Shopify Order ID`;
 
 export default function BulkBooking({ go }) {
   const { addBulkShipments, shipments, settings } = useContext(AppContext);

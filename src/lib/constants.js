@@ -8,6 +8,12 @@ export const YELLOW = "#F4C430";
 export const YELLOW_DEEP = "#DDA80E";
 export const BRAND_LOGO_URL = "/logo.png";
 
+// Official company contact details (public website, invoices, PDFs)
+export const COMPANY_ADDRESS = "Office # 431 / C, P.E.C.H.S Block 2, Tariq Road, Karachi";
+export const COMPANY_PHONES = ["+92 31-1234-8744", "+92 341-790117"];
+export const COMPANY_PHONE_DISPLAY = COMPANY_PHONES.join(" · ");
+export const COMPANY_EMAIL = "flaxcouriers@gmail.com";
+
 export const SHIPMENT_STATUSES = [
   "Pending",
   "Booked",
@@ -448,6 +454,7 @@ export const ADMIN_NAV_SECTIONS = [
     items: [
       { id: "third-party-riders", label: "Third-Party Riders", icon: "Users" },
       { id: "delivery-sheets", label: "Delivery Sheets", icon: "ClipboardList" },
+      { id: "delivery-status", label: "Delivery Status & Payments", icon: "PackageSearch" },
       { id: "return-sheets", label: "Return Sheets", icon: "ClipboardList" },
     ],
   },
@@ -458,17 +465,6 @@ export const ADMIN_NAV_SECTIONS = [
       { id: "signup-requests", label: "Signup Requests", icon: "UserPlus" },
       { id: "cod", label: "COD Payout Approvals", icon: "Wallet" },
       { id: "invoices", label: "Merchant Invoices", icon: "FileText" },
-    ],
-  },
-  {
-    section: "FINANCE",
-    items: [
-      { id: "finance", label: "Finance Dashboard", icon: "BarChart3" },
-      { id: "rate-cards", label: "Rate Cards", icon: "FileText" },
-      { id: "payments", label: "Payments", icon: "Wallet" },
-      { id: "cod-settlements", label: "COD Settlements", icon: "Wallet" },
-      { id: "credit-notes", label: "Credit / Debit Notes", icon: "FileText" },
-      { id: "rider-settlements", label: "Rider Cash Settlement", icon: "Wallet" },
     ],
   },
   {
@@ -532,21 +528,112 @@ export const PAGE_TITLES = {
   customers: ["Shippers & Merchants", "Manage shipper accounts & credentials"],
   "signup-requests": ["Signup Requests", "Review shipper account applications"],
   cod: ["COD Management", "Cash-on-delivery collections and settlements"],
-  invoices: ["Invoices", "Billing history and payment records"],
+  invoices: ["Invoices", "Customer invoice list and management"],
+  "invoices/add": ["Add Invoice", "Create a new customer invoice"],
+  "invoices/edit": ["Edit Invoice", "Modify an existing customer invoice"],
   reports: ["Reports Suite", "Export operational & load sheet PDFs"],
   "activity-logs": ["User Activity Log", "Audit trail of portal actions"],
   "pickup-sheet": ["Pickup Sheet", "Scan parcels and confirm courier pickup"],
   "third-party-riders": ["Third-Party Riders", "Manage contracted delivery riders"],
   "delivery-sheets": ["Delivery Sheets", "Assign parcels and reconcile delivery runs"],
+  "delivery-status": ["Delivery Status & Payments", "Admin override for parcel status and COD payment"],
   "return-sheets": ["Return Sheets", "Assign return parcels and reconcile return runs"],
   api: ["API & Store Integration", "Connect your storefront or ERP"],
   support: ["Support Desk", "Inquiries and issue resolution"],
   settings: ["Workspace Settings", "Branding, preferences and security"],
   profile: ["Account Profile", "Business and contact information"],
-  finance: ["Finance Dashboard", "Financial metrics and outstanding balances"],
-  "rate-cards": ["Rate Cards", "Manage pricing rules for zones and service types"],
-  payments: ["Payments", "Record and track customer payments"],
-  "cod-settlements": ["COD Settlements", "Rider cash reconciliation and merchant payouts"],
-  "credit-notes": ["Credit / Debit Notes", "Invoice adjustments and approvals"],
-  "rider-settlements": ["Rider Cash Settlement", "Reconcile rider COD collections and bank deposits"],
+};
+
+// ── DASHBOARD: TPL COURIERS (Third-Party Logistics) ─────────────────────────────
+export const TPL_COURIERS = [
+  { id: "self", name: "Self / Own Fleet", logo: null, active: true },
+  { id: "tcs", name: "TCS Courier", logo: "/logos/tcs.png", active: true },
+  { id: "leopard", name: "Leopard", logo: "/logos/leopard.png", active: true },
+  { id: "postex", name: "PostEx", logo: "/logos/postex.png", active: true },
+  { id: "trax", name: "Trax Sonic", logo: "/logos/trax.png", active: true },
+];
+
+// ── DASHBOARD: STATUS CONFIG (dynamic cards) ─────────────────────────────────────
+export const DASHBOARD_STATUS_CONFIG = [
+  { key: "Pending", label: "Unbooked", color: "#94A3B8", icon: "Clock", sort: 1, visible: true },
+  { key: "Booked", label: "Booked", color: "#3B82F6", icon: "FileText", sort: 2, visible: true },
+  { key: "Pickup Scheduled", label: "Pickup in Progress", color: "#F59E0B", icon: "Truck", sort: 3, visible: true },
+  { key: "Picked Up", label: "Picked Up", color: "#10B981", icon: "CheckCircle", sort: 4, visible: true },
+  { key: "Received at Origin Hub", label: "Arrived at Warehouse", color: "#8B5CF6", icon: "Package", sort: 5, visible: true },
+  { key: "In Transit", label: "Transit to Destination", color: "#6366F1", icon: "Route", sort: 6, visible: true },
+  { key: "Arrived at Transit Hub", label: "Arrived at Transit Hub", color: "#EC4899", icon: "MapPin", sort: 7, visible: true },
+  { key: "Out for Delivery", label: "Out for Delivery", color: "#F97316", icon: "Navigation", sort: 8, visible: true },
+  { key: "Delivery Attempted", label: "Attempted", color: "#EF4444", icon: "AlertTriangle", sort: 9, visible: true },
+  { key: "Return Initiated", label: "Return Confirm", color: "#A855F7", icon: "RotateCcw", sort: 10, visible: true },
+  { key: "Return in Transit", label: "Return Arrived at Warehouse", color: "#64748B", icon: "Warehouse", sort: 11, visible: true },
+  { key: "Return to Origin (RTO)", label: "Return in Process", color: "#78716C", icon: "RefreshCw", sort: 12, visible: true },
+  { key: "Returned to Shipper", label: "Return to Shipper", color: "#F43F5E", icon: "ArrowLeft", sort: 13, visible: true },
+  { key: "Ready for Self-Pickup", label: "Hold for Self Collection", color: "#FBBF24", icon: "User", sort: 14, visible: true },
+  { key: "Cancelled", label: "Claim", color: "#71717A", icon: "AlertCircle", sort: 15, visible: true },
+  { key: "Parcel Damaged", label: "Damage & Lost", color: "#DC2626", icon: "AlertOctagon", sort: 16, visible: true },
+  { key: "On Hold", label: "Rush", color: "#EAB308", icon: "Zap", sort: 17, visible: true },
+  { key: "Exchange Requested", label: "Replacement Arrived", color: "#0891B2", icon: "PackagePlus", sort: 18, visible: true },
+  { key: "Exchange Delivered", label: "Replacement Return", color: "#0D9488", icon: "ArrowRight", sort: 19, visible: true },
+];
+
+// ── DASHBOARD: AGING BUCKETS ─────────────────────────────────────────────────────
+export const AGING_BUCKETS = [
+  { key: "0", label: "0-DAY", minDays: 0, maxDays: 0 },
+  { key: "1-2", label: "1-2-DAYS", minDays: 1, maxDays: 2 },
+  { key: "3-4", label: "3-4-DAYS", minDays: 3, maxDays: 4 },
+  { key: "5-6", label: "5-6-DAYS", minDays: 5, maxDays: 6 },
+  { key: "7-8", label: "7-8-DAYS", minDays: 7, maxDays: 8 },
+  { key: "9+", label: "9+-DAYS", minDays: 9, maxDays: Infinity },
+];
+
+// ── DASHBOARD: FINAL STATUSES (exclude from aging) ───────────────────────────────
+export const FINAL_STATUSES = new Set([
+  "Delivered",
+  "Returned to Shipper",
+  "Return Delivered",
+  "Cancelled",
+  "Cancellation Requested",
+  "Parcel Lost",
+  "Shipment Closed",
+  "Self-Picked Up",
+  "Exchange Delivered",
+]);
+
+// ── DASHBOARD: FORMATTING HELPERS ───────────────────────────────────────────────────
+export const formatPKR = (value) => {
+  if (value === null || value === undefined) return "PKR 0";
+  const num = Number(value);
+  if (isNaN(num)) return "PKR 0";
+  return new Intl.NumberFormat("en-PK", {
+    style: "currency",
+    currency: "PKR",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(num);
+};
+
+export const formatCompactNumber = (value) => {
+  if (value === null || value === undefined) return "0";
+  const num = Number(value);
+  if (isNaN(num)) return "0";
+  if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
+  if (num >= 1000) return `${(num / 1000).toFixed(1)}K`;
+  return num.toString();
+};
+
+export const getAgingDays = (shipment) => {
+  if (!shipment || !shipment.date) return 0;
+  const bookedDate = new Date(shipment.date);
+  const today = new Date();
+  const diffTime = today - bookedDate;
+  return Math.floor(diffTime / (1000 * 60 * 60 * 24));
+};
+
+export const getAgingBucket = (days) => {
+  if (days <= 0) return "0";
+  if (days <= 2) return "1-2";
+  if (days <= 4) return "3-4";
+  if (days <= 6) return "5-6";
+  if (days <= 8) return "7-8";
+  return "9+";
 };

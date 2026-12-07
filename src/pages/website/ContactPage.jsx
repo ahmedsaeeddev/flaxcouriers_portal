@@ -5,17 +5,17 @@ import {
   MapPin, Phone, Mail, Clock, Send, CheckCircle2, MessageSquare,
 } from "lucide-react";
 import { AppContext } from "../../context/AppContext";
-import { inputCls } from "../../lib/constants";
+import { inputCls, COMPANY_ADDRESS, COMPANY_EMAIL, COMPANY_PHONES } from "../../lib/constants";
 
 const CONTACT_CARDS = [
-  { icon: MapPin, title: "Head Office", desc: "Office # 431/C, Tariq Road, PECHS Block # 2, Liberty Signal, Near Jama Masjid Al-Mamoor, Karachi" },
-  { icon: Phone, title: "Phone", desc: "+92 31-1234-8744 · +92 341-7901147" },
-  { icon: Mail, title: "Email", desc: "flaxcouriers@gmail.com" },
+  { icon: MapPin, title: "Head Office", desc: COMPANY_ADDRESS },
+  { icon: Phone, title: "Phone", desc: COMPANY_PHONES.join("\n") },
+  { icon: Mail, title: "Email", desc: COMPANY_EMAIL },
   { icon: Clock, title: "Working Hours", desc: "Mon–Sat, 9:00 AM – 10:00 PM" },
 ];
 
 export default function ContactPage() {
-  const { settings, profile } = useContext(AppContext) || {};
+  const { settings } = useContext(AppContext) || {};
   const NAVY = settings?.primaryColor || "#0A2342";
   const YELLOW = settings?.accentColor || "#F4C430";
 
@@ -52,13 +52,7 @@ export default function ContactPage() {
     }
   };
 
-  const cards = CONTACT_CARDS.map((c) => ({
-    ...c,
-    desc: c.title === "Head Office" ? (profile?.address || c.desc)
-      : c.title === "Phone" ? (profile?.phone || c.desc)
-      : c.title === "Email" ? (profile?.email || c.desc)
-      : c.desc,
-  }));
+  const cards = CONTACT_CARDS;
 
   return (
     <div>
@@ -84,7 +78,7 @@ export default function ContactPage() {
                 <c.icon size={20} />
               </span>
               <h3 className="mt-4 font-display text-[14px] font-bold text-[#0A2342]">{c.title}</h3>
-              <p className="mt-1.5 text-[12.5px] leading-relaxed text-slate-500">{c.desc}</p>
+              <p className="mt-1.5 whitespace-pre-line text-[12.5px] leading-relaxed text-slate-500">{c.desc}</p>
             </div>
           ))}
         </div>
