@@ -4,6 +4,7 @@ import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import { AppContext } from "../context/AppContext";
 import { exportToCSV, generateAWB, generateLoadSheet, generateBarcodeSheet } from "../lib/pdfGenerator";
+import { parseBulkShipmentCSV } from "../lib/bulkCsv";
 
 const SAMPLE_CSV = `Receiver Name,Receiver Phone,City,Address,Area,Weight (kg),Pieces,COD Amount,Service Type,Shopify Order ID`;
 
@@ -19,80 +20,7 @@ export default function BulkBooking({ go }) {
 
   const handleParse = (text) => {
     setCsvText(text);
-    const lines = text.trim().split("\n");
-    if (lines.length <= 1) {
-      setParsedRows([]);
-      return;
-    }
-
-    // Simple CSV parser that handles quoted values with commas
-    const parseCSVLine = (line) => {
-      const result = [];
-      let current = "";
-      let inQuotes = false;
-      
-      for (let i = 0; i < line.length; i++) {
-        const char = line[i];
-        const nextChar = line[i + 1];
-        
-        if (char === '"') {
-          if (inQuotes && nextChar === '"') {
-            current += '"';
-            i++;
-          } else {
-            inQuotes = !inQuotes;
-          }
-        } else if (char === ',' && !inQuotes) {
-          result.push(current.trim());
-          current = "";
-        } else {
-          current += char;
-        }
-      }
-      result.push(current.trim());
-      return result;
-    };
-
-    // Detect CSV format based on header
-    const header = lines[0].toLowerCase();
-    const isExportFormat = header.includes("cn") && header.includes("status") && header.includes("consignee");
-
-    const rows = lines.slice(1).map((line, lineIndex) => {
-      const parts = parseCSVLine(line).map((p) => p.trim().replace(/^"|"$/g, ""));
-      
-      if (isExportFormat) {
-        // Format: CN,Status,Consignee,Phone,City,Address,Area,Shipper,COD,Delivery Charges,Weight (kg),Date
-        // 12 columns total
-        return {
-          receiverName: parts[2] || "", // Consignee
-          receiverPhone: parts[3] || "", // Phone
-          city: parts[4] || "", // City
-          receiverAddress: parts[5] || "", // Address (index 5, not 4!)
-          area: parts[6] || "", // Area (index 6)
-          weight: parseFloat(parts[10]) || 0, // Weight (kg) at index 10, not 8!
-          pieces: 1,
-          codAmount: parseFloat(parts[8]?.replace(/[^\d.]/g, "")) || 0, // COD at index 8, not 6!
-          serviceType: "",
-          externalRef: parts[0] || "", // CN as external ref
-        };
-      } else {
-        // Original format: Receiver Name,Receiver Phone,City,Address,Area,Weight (kg),Pieces,COD Amount,Service Type,Shopify Order ID
-        return {
-          receiverName: parts[0] || "",
-          receiverPhone: parts[1] || "",
-          city: parts[2] || "",
-          receiverAddress: parts[3] || "",
-          area: parts[4] || "",
-          weight: parseFloat(parts[5]) || 0,
-          pieces: parseInt(parts[6]) || 1,
-          codAmount: parseFloat(parts[7]) || 0,
-          serviceType: parts[8] || "",
-          externalRef: parts[9] || "",
-        };
-      }
-    });
-
-    setParsedRows(rows);
+    setParsedRows(parseBulkShipmentCSV(text));
   };
 
   const updateParsedRow = (rowIndex, field, value) => {
