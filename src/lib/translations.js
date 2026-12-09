@@ -333,6 +333,8 @@ export const translations = {
   "Weight": "Wazan",
   "No shipments yet": "Abhi koi parcel nahi",
   "Create your first shipment": "Apna pehla parcel banayein",
+  "Loading...": "Load ho raha hai...",
+  "Loading parcels...": "Parcels load ho rahe hain...",
   "Showing": "Dikha raha hai",
   "of": "mein se",
   "shipments": "parcels",

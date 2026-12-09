@@ -1,37 +1,88 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Link, useSearchParams } from "react-router-dom";
 import {
-  AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, Copy, Info,
+  AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, Copy, Info, Loader2,
   MapPin, Package, PackageSearch, Search, ShieldCheck,
 } from "lucide-react";
-import { AppContext } from "../../context/AppContext";
-import { findShipmentByQuery, sortTimelineEvents, statusStyle } from "../../lib/constants";
+import { sortTimelineEvents, statusStyle } from "../../lib/constants";
 import SeoHead from "../../components/website/SeoHead";
 import { Eyebrow, fieldFocusMotion } from "../../components/website/SiteUi";
 
 export default function PublicTrackPage() {
-  const { shipments = [] } = useContext(AppContext) || {};
   const reduceMotion = useReducedMotion();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get("cn") || "");
   const [result, setResult] = useState(null);
   const [searched, setSearched] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [lookupError, setLookupError] = useState("");
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState("");
+  const searchRequest = useRef(0);
 
-  const doSearch = (value) => {
-    const trimmed = (value || "").trim();
+  const doSearch = useCallback(async (value) => {
+    const trackingNumber = (value || "").trim();
+    const requestId = ++searchRequest.current;
     setQuery(value || "");
-    setResult(trimmed ? findShipmentByQuery(shipments, trimmed) : null);
-    setSearched(true);
+    setResult(null);
+    setSearched(false);
+    setLookupError("");
     setCopyError("");
-  };
+    if (!trackingNumber) {
+      setLoading(false);
+      return;
+    }
 
+    setLoading(true);
+    try {
+      const response = await fetch("/api/trackPublicShipment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trackingNumber }),
+      });
+      let payload;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error("Tracking service returned an invalid response.");
+      }
+
+      if (response.status === 404 && payload?.error?.code === "not-found") {
+        if (requestId === searchRequest.current) setSearched(true);
+        return;
+      }
+      if (!response.ok) {
+        const error = new Error(payload?.error?.message || "Tracking request failed.");
+        error.code = payload?.error?.code;
+        throw error;
+      }
+      if (requestId !== searchRequest.current) return;
+      const shipment = payload?.shipment;
+      if (!shipment || typeof shipment.id !== "string") {
+        throw new Error("Tracking service returned an invalid shipment response.");
+      }
+      setResult(shipment);
+      setSearched(true);
+    } catch (error) {
+      if (requestId !== searchRequest.current) return;
+      if (error.code === "invalid-argument") {
+        setLookupError("Enter a valid tracking number and try again.");
+      } else if (error.code === "ambiguous") {
+        setLookupError("This tracking number matches multiple shipments. Please contact the team.");
+      } else {
+        console.error("Public shipment tracking failed:", error);
+        setLookupError("Tracking is temporarily unavailable. Please try again or contact the team.");
+      }
+    } finally {
+      if (requestId === searchRequest.current) setLoading(false);
+    }
+  }, []);
+
+  const queryTrackingNumber = searchParams.get("cn") || "";
   useEffect(() => {
-    const trackingNumber = searchParams.get("cn");
-    if (trackingNumber && shipments.length > 0) doSearch(trackingNumber);
-  }, [shipments, searchParams]);
+    if (queryTrackingNumber) doSearch(queryTrackingNumber);
+  }, [queryTrackingNumber, doSearch]);
 
   const handleSubmit = (event) => {
     event.preventDefault();
@@ -102,17 +153,29 @@ export default function PublicTrackPage() {
                 className="min-w-0 flex-1 bg-transparent py-3 text-sm text-[#102642] outline-none placeholder:text-slate-400"
               />
             </div>
-            <motion.button type="submit" whileHover={reduceMotion ? undefined : { scale: 1.03 }} whileTap={reduceMotion ? undefined : { scale: 0.97 }} className="inline-flex items-center justify-center gap-2 rounded-full bg-amber-400 px-6 py-3 text-sm font-bold text-[#102642] transition hover:bg-amber-300">
-              Track parcel <ArrowRight size={15} />
+            <motion.button type="submit" disabled={loading} whileHover={reduceMotion || loading ? undefined : { scale: 1.03 }} whileTap={reduceMotion || loading ? undefined : { scale: 0.97 }} className="inline-flex items-center justify-center gap-2 rounded-full bg-amber-400 px-6 py-3 text-sm font-bold text-[#102642] transition hover:bg-amber-300 disabled:cursor-wait disabled:opacity-70">
+              {loading ? <><Loader2 size={15} className="animate-spin" /> Looking up</> : <>Track parcel <ArrowRight size={15} /></>}
             </motion.button>
           </motion.form>
           <p className="mt-3 text-center text-xs text-slate-500">Need help with an order? <Link to="/contact" className="font-semibold text-[#102642] underline decoration-amber-500 underline-offset-2">Contact the team</Link>.</p>
         </div>
       </section>
 
-      <section className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+      <section aria-busy={loading} className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
         <AnimatePresence mode="wait">
-          {searched && !result ? (
+          {loading ? (
+            <motion.div key="loading" role="status" aria-live="polite" initial={reduceMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={reduceMotion ? undefined : { opacity: 0, y: -8 }} transition={{ duration: reduceMotion ? 0 : 0.2 }} className="rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm sm:p-12">
+              <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-blue-50 text-[#102642]"><Loader2 size={24} className="animate-spin" /></span>
+              <h2 className="mt-4 font-display text-xl font-extrabold text-[#102642]">Finding your shipment</h2>
+              <p className="mt-2 text-sm text-slate-600">We’re checking the tracking number now.</p>
+            </motion.div>
+          ) : lookupError ? (
+            <motion.div key="lookup-error" initial={reduceMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={reduceMotion ? undefined : { opacity: 0, y: -8 }} transition={{ duration: reduceMotion ? 0 : 0.2 }} className="rounded-3xl border border-amber-200 bg-white p-8 text-center shadow-sm sm:p-12">
+              <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-amber-50 text-amber-700"><AlertTriangle size={24} /></span>
+              <h2 className="mt-4 font-display text-xl font-extrabold text-[#102642]">Unable to track this parcel</h2>
+              <p role="alert" className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-600">{lookupError}</p>
+            </motion.div>
+          ) : searched && !result ? (
             <motion.div key="not-found" initial={reduceMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={reduceMotion ? undefined : { opacity: 0, y: -8 }} transition={{ duration: reduceMotion ? 0 : 0.2 }} className="rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm sm:p-12">
               <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-amber-50 text-amber-700"><AlertTriangle size={24} /></span>
               <h2 className="mt-4 font-display text-xl font-extrabold text-[#102642]">No shipment found</h2>
@@ -139,11 +202,11 @@ export default function PublicTrackPage() {
                   <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500">Shipment details</h2>
                   <dl className="mt-4 divide-y divide-slate-100">
                     {[
-                      ["Receiver", result.cust],
+                      ["Tracking number", result.id],
+                      ["Origin", result.originCity],
                       ["Destination", result.city],
                       ["Service", result.serviceType || "Standard"],
-                      ["Weight", result.weight ? `${result.weight} kg` : "—"],
-                      ["Booked", result.date || result.createdAt || "—"],
+                      ["Booked", result.date || "—"],
                     ].map(([label, value]) => (
                       <div key={label} className="flex justify-between gap-4 py-3 text-sm">
                         <dt className="text-slate-500">{label}</dt><dd className="text-right font-semibold text-[#102642]">{value || "—"}</dd>
@@ -189,7 +252,7 @@ export default function PublicTrackPage() {
 
               <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 bg-slate-50/80 px-5 py-4 text-sm font-semibold text-slate-600 sm:px-7">
                 <MapPin size={16} className="text-amber-700" />
-                <span>{result.sender || "Origin"}</span>
+                <span>{result.originCity || "Origin"}</span>
                 <span className="hidden h-px flex-1 border-t border-dashed border-slate-300 sm:block" />
                 <span>{result.city || "Destination"}</span>
               </div>

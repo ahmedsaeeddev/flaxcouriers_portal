@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useContext, useMemo } from "react";
+import React, { createContext, useState, useEffect, useContext, useMemo, useRef } from "react";
 import {
   collection,
   doc,
@@ -245,6 +245,8 @@ export function AppProvider({ children }) {
     setBaseUserRole(role);
   };
   const [firestoreError, setFirestoreError] = useState(null);
+  const [shipmentsLoading, setShipmentsLoading] = useState(true);
+  const shipmentsOwnerKey = useRef("");
 
   const [adminUser, setAdminUser] = useState(null);
   const [adminAuthReady, setAdminAuthReady] = useState(false);
@@ -282,25 +284,28 @@ export function AppProvider({ children }) {
 
     const userEmail = (currentUser?.email || "").toLowerCase().trim();
     const userAcc = (currentShipper?.accNum || "").trim();
+    const userUid = String(currentUser?.uid || "").trim();
+    const userShipperId = String(currentShipper?._docId || "").trim();
     const userName = (currentShipper?.name || "").toLowerCase().trim();
     const userCompany = (currentShipper?.company || "").toLowerCase().trim();
 
     return shipments.filter((s) => {
       const sEmail = (s.senderEmail || "").toLowerCase().trim();
-      const sAcc = (s.shipperAccNum || "").trim();
+      const sAcc = String(s.shipperAccNum || "").trim();
+      const sUid = String(s.shipperUid || s.uid || "").trim();
+      const sShipperId = String(s.shipperId || s.customerId || "").trim();
       const sSender = (s.sender || "").toLowerCase().trim();
 
-      // 1. Match by sender email
-      if (userEmail && sEmail) {
-        return sEmail === userEmail;
-      }
+      if (userEmail && sEmail === userEmail) return true;
+      if (userAcc && sAcc === userAcc) return true;
+      if (userUid && sUid === userUid) return true;
+      if (userShipperId && sShipperId === userShipperId) return true;
 
-      // 2. Match by shipper account number
-      if (userAcc && sAcc) {
-        return sAcc === userAcc;
-      }
+      // Do not use a sender-name fallback when the shipment has an explicit
+      // owner identifier that belongs to a different account.
+      if (sEmail || sAcc || sUid || sShipperId) return false;
 
-      // 3. Match by sender business name / company name
+      // Legacy shipments without owner identifiers can still match by sender.
       if (sSender) {
         if (userName && (sSender === userName || sSender.includes(userName) || userName.includes(sSender))) {
           return true;
@@ -324,6 +329,13 @@ export function AppProvider({ children }) {
     if (!adminAuthReady || !currentUser) return undefined;
     let unsubs = [];
     let cancelled = false;
+    const ownerKey = `${userRole}:${currentUser.uid}`;
+    if (shipmentsOwnerKey.current !== ownerKey) {
+      shipmentsOwnerKey.current = ownerKey;
+      setShipments([]);
+      setCustomers([]);
+    }
+    setShipmentsLoading(true);
 
     const init = async () => {
       const onError = (err) => {
@@ -339,8 +351,6 @@ export function AppProvider({ children }) {
         if (cancelled) return;
 
         if (userRole !== "admin") {
-          setShipments([]);
-          setCustomers([]);
           setPickups([]);
           setInvoices([]);
           setInvoiceParcels([]);
@@ -378,8 +388,28 @@ export function AppProvider({ children }) {
           const uid = currentUser?.uid || "";
           const accountNumber = String(currentShipper?.accNum || "");
           const shipperDocId = String(currentShipper?._docId || "");
-          const subscribeOwnedCollection = (collectionName, criteria, setter) => {
+          const subscribeOwnedCollection = (collectionName, criteria, setter, onInitialSnapshots) => {
             const snapshotsByQuery = new Map();
+            const activeCriteria = [];
+            const seen = new Set();
+            criteria.forEach(({ field, value }) => {
+              if (!value) return;
+              const key = `${field}:${value}`;
+              if (seen.has(key)) return;
+              seen.add(key);
+              activeCriteria.push({ field, value, key });
+            });
+            const pendingSnapshots = new Set(activeCriteria.map(({ key }) => key));
+            let initialSnapshotsReady = false;
+            const markSnapshotReady = (key) => {
+              pendingSnapshots.delete(key);
+              if (!initialSnapshotsReady && pendingSnapshots.size === 0) {
+                initialSnapshotsReady = true;
+                onInitialSnapshots?.();
+              }
+            };
+            if (pendingSnapshots.size === 0) markSnapshotReady("");
+
             const publish = () => {
               const rows = new Map();
               snapshotsByQuery.forEach((snapshotRows) => {
@@ -387,19 +417,18 @@ export function AppProvider({ children }) {
               });
               setter([...rows.values()]);
             };
-            const seen = new Set();
-            criteria.forEach(({ field, value }) => {
-              if (!value) return;
-              const key = `${field}:${value}`;
-              if (seen.has(key)) return;
-              seen.add(key);
+            activeCriteria.forEach(({ field, value, key }) => {
               unsubs.push(onSnapshot(
                 query(collection(db, collectionName), where(field, "==", value)),
                 (snap) => {
+                  markSnapshotReady(key);
                   snapshotsByQuery.set(key, snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
                   publish();
                 },
-                onError
+                (error) => {
+                  markSnapshotReady(key);
+                  onError(error);
+                }
               ));
             });
           };
@@ -413,7 +442,7 @@ export function AppProvider({ children }) {
 
           subscribeOwnedCollection("shipments", [
             ...ownerCriteria("senderEmail", "shipperUid", "shipperAccNum", "shipperId"),
-          ], setShipments);
+          ], setShipments, () => setShipmentsLoading(false));
           subscribeOwnedCollection("customers", [
             { field: "email", value: email },
           ], setCustomers);
@@ -455,8 +484,12 @@ export function AppProvider({ children }) {
             (snap) => {
               const docs = snap.docs.map((d) => ({ _docId: d.id, ...d.data() }));
               setShipments(docs);
+              setShipmentsLoading(false);
             },
-            onError
+            (error) => {
+              setShipmentsLoading(false);
+              onError(error);
+            }
           )
         );
 
@@ -689,6 +722,7 @@ export function AppProvider({ children }) {
         );
       } catch (e) {
         console.error("Firestore Init Error:", e);
+        if (!cancelled) setShipmentsLoading(false);
       }
     };
 
@@ -3168,6 +3202,7 @@ export function AppProvider({ children }) {
         // State
         shipments,
         userShipments,
+        shipmentsLoading,
         currentUser,
         currentShipper,
         customers,

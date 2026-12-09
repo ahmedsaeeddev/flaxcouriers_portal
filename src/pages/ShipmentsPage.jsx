@@ -101,6 +101,7 @@ export default function ShipmentsPage({ go }) {
     pickups = [],
     invoices = [],
     areas = [],
+    shipmentsLoading = false,
     deleteShipment,
     updateShipmentDetails,
     updateShipmentsStatus,
@@ -761,7 +762,9 @@ export default function ShipmentsPage({ go }) {
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 bg-slate-50/50">
           <div className="text-xs text-slate-500 font-semibold flex items-center gap-2">
             <span>
-              <strong className="text-slate-800">{filteredShipments.length}</strong> {t("total")} • <span className="text-slate-600">50/page</span>
+              {shipmentsLoading
+                ? <strong className="text-slate-500">{t("Loading...")}</strong>
+                : <><strong className="text-slate-800">{filteredShipments.length}</strong> {t("total")} • <span className="text-slate-600">50/page</span></>}
             </span>
             {selectedIds.length > 0 && (
               <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[11px]">
@@ -835,7 +838,14 @@ export default function ShipmentsPage({ go }) {
 
             {/* Table Body - Detailed Ledger Rows matching Image 1 */}
             <tbody className="divide-y divide-slate-200 bg-white">
-              {filteredShipments.length === 0 ? (
+              {shipmentsLoading ? (
+                <tr>
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                    <RefreshCw size={22} className="mx-auto animate-spin text-slate-400 mb-2" />
+                    <p className="font-semibold">{t("Loading parcels...")}</p>
+                  </td>
+                </tr>
+              ) : filteredShipments.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-slate-400">
                     <AlertCircle size={24} className="mx-auto text-slate-300 mb-2" />
@@ -1203,7 +1213,9 @@ export default function ShipmentsPage({ go }) {
         {/* Footer Pagination Bar */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2 p-3 bg-slate-50 border-t border-slate-200 text-xs text-slate-500">
           <div>
-            {t("Showing")} <strong className="text-slate-800">{filteredShipments.length}</strong> {t("of")} <strong className="text-slate-800">{baseShipments.length}</strong> {t("shipments")}
+            {shipmentsLoading
+              ? t("Loading...")
+              : <>{t("Showing")} <strong className="text-slate-800">{filteredShipments.length}</strong> {t("of")} <strong className="text-slate-800">{baseShipments.length}</strong> {t("shipments")}</>}
           </div>
           <div className="flex items-center gap-1.5">
             <button disabled className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-400 disabled:opacity-50">

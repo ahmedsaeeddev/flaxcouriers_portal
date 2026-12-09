@@ -71,7 +71,10 @@ exports.loginShipperByAccount = onCall(async (request) => {
     if (authResult.localId !== user.uid) {
       throw new HttpsError("unauthenticated", "Invalid account number or password.");
     }
-    const token = await admin.auth().createCustomToken(user.uid);
+    const token = await admin.auth().createCustomToken(user.uid, {
+      shipperAccNum: String(customer.accNum),
+      shipperDocId: matches.docs[0].id,
+    });
     return { token };
   } catch (error) {
     if (error instanceof HttpsError) throw error;
@@ -211,4 +214,109 @@ exports.courierApi = onCall({ secrets: [courierApiKey] }, async (request) => {
 
   const action = requireText(request.data?.action, "action");
   return callProvider(getProviderRequest(action, request.data || {}));
+});
+
+function normalizePublicTrackingNumber(value) {
+  const trackingNumber = requireText(value, "trackingNumber").replace(/^#/, "");
+  if (
+    trackingNumber.length < 5 ||
+    trackingNumber.length > 80 ||
+    !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(trackingNumber)
+  ) {
+    throw new HttpsError("invalid-argument", "Enter a valid tracking number.");
+  }
+  return trackingNumber;
+}
+
+async function findPublicTrackingDocument(field, candidates, arrayField = false) {
+  const collection = admin.firestore().collection("shipments");
+  for (const candidate of candidates) {
+    const operator = arrayField ? "array-contains" : "==";
+    const snapshot = await collection.where(field, operator, candidate).limit(2).get();
+    if (snapshot.size > 1) {
+      throw new HttpsError("failed-precondition", "This tracking number matches multiple shipments. Contact support.");
+    }
+    if (!snapshot.empty) return snapshot.docs[0];
+  }
+  return null;
+}
+
+function toPublicTrackingDate(value) {
+  if (typeof value === "string") return value.slice(0, 80);
+  const date = typeof value === "number" && Number.isFinite(value)
+    ? new Date(value)
+    : value && typeof value.toDate === "function"
+      ? value.toDate()
+      : null;
+  if (date instanceof Date && !Number.isNaN(date.getTime())) return date.toISOString();
+  return "";
+}
+
+function sanitizePublicShipment(document) {
+  const shipment = document.data();
+  const timeline = Array.isArray(shipment.timeline)
+    ? shipment.timeline.slice(-30).map((event) => ({
+      t: typeof event?.t === "string" ? event.t.slice(0, 80) : "",
+      d: toPublicTrackingDate(event?.d),
+      done: event?.done !== false,
+    }))
+    : [];
+
+  return {
+    id: String(shipment.id || document.id || "").slice(0, 80),
+    status: String(shipment.status || "Booked").slice(0, 80),
+    city: String(shipment.city || "").slice(0, 80),
+    originCity: String(shipment.originCity || "").slice(0, 80),
+    serviceType: String(shipment.serviceType || "").slice(0, 80),
+    date: toPublicTrackingDate(shipment.date || shipment.createdAt),
+    timeline,
+  };
+}
+
+exports.trackPublicShipment = onCall({ cors: true }, async (request) => {
+  try {
+    const trackingNumber = normalizePublicTrackingNumber(request.data?.trackingNumber);
+    const candidates = [...new Set([
+      trackingNumber,
+      trackingNumber.toUpperCase(),
+      trackingNumber.toLowerCase(),
+    ])];
+
+    let shipment = null;
+    const lookups = [
+      { field: "id" },
+      { field: "trackingId" },
+      { field: "trackingAliases", arrayField: true },
+      { field: "externalRef" },
+      { field: "apiTrackingNo" },
+      { field: "shopifyTrackingId" },
+      { field: "shopifyId" },
+      { field: "shopifyTrackingNumber" },
+      { field: "orderId" },
+      { field: "trackingNumber" },
+      { field: "trackingNo" },
+      { field: "consignmentNo" },
+      { field: "cn" },
+      { field: "courierTracking" },
+      { field: "courierTrackingId" },
+    ];
+    for (const { field, arrayField } of lookups) {
+      shipment = await findPublicTrackingDocument(field, candidates, arrayField);
+      if (shipment) break;
+    }
+
+    if (!shipment) {
+      throw new HttpsError("not-found", "No shipment found for that tracking number.");
+    }
+
+    return { shipment: sanitizePublicShipment(shipment) };
+  } catch (error) {
+    if (error instanceof HttpsError) throw error;
+    console.error("Public tracking lookup failed:", {
+      code: error.code || "unknown",
+      message: error.message || String(error),
+      stack: error.stack,
+    });
+    throw new HttpsError("unavailable", "Tracking is temporarily unavailable.");
+  }
 });
