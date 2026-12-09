@@ -1,0 +1,213 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() &&
+        request.auth.token.email is string &&
+        request.auth.token.email in [
+          "ops@flaxcouriers.com",
+          "admin@flaxcouriers.com"
+        ];
+    }
+
+    function hasClaim(name) {
+      return signedIn() && name in request.auth.token;
+    }
+
+    function impersonationSessionIsActive() {
+      return hasClaim("impersonationSessionId") &&
+        hasClaim("impersonatedByUid") &&
+        hasClaim("shipperDocId") &&
+        hasClaim("shipperEmail") &&
+        exists(/databases/$(database)/documents/impersonationSessions/$(request.auth.token.impersonationSessionId)) &&
+        get(/databases/$(database)/documents/impersonationSessions/$(request.auth.token.impersonationSessionId)).data.active == true &&
+        get(/databases/$(database)/documents/impersonationSessions/$(request.auth.token.impersonationSessionId)).data.actorUid == request.auth.token.impersonatedByUid &&
+        get(/databases/$(database)/documents/impersonationSessions/$(request.auth.token.impersonationSessionId)).data.targetUid == request.auth.uid &&
+        get(/databases/$(database)/documents/impersonationSessions/$(request.auth.token.impersonationSessionId)).data.targetCustomerId == request.auth.token.shipperDocId &&
+        get(/databases/$(database)/documents/impersonationSessions/$(request.auth.token.impersonationSessionId)).data.targetEmail == request.auth.token.shipperEmail &&
+        get(/databases/$(database)/documents/impersonationSessions/$(request.auth.token.impersonationSessionId)).data.expiresAt > request.time;
+    }
+
+    function sessionIsValid() {
+      return signedIn() &&
+        (!hasClaim("impersonationSessionId") || impersonationSessionIsActive());
+    }
+
+    function isShipperOwner(data) {
+      return sessionIsValid() && (
+        ("email" in data && data.email == request.auth.token.email) ||
+        ("senderEmail" in data && data.senderEmail == request.auth.token.email) ||
+        ("customerEmail" in data && data.customerEmail == request.auth.token.email) ||
+        ("shipperEmail" in data && data.shipperEmail == request.auth.token.email) ||
+        ("uid" in data && data.uid == request.auth.uid) ||
+        ("shipperUid" in data && data.shipperUid == request.auth.uid) ||
+        ("customerUid" in data && data.customerUid == request.auth.uid) ||
+        (
+          hasClaim("shipperDocId") &&
+          (("shipperId" in data && data.shipperId == request.auth.token.shipperDocId) ||
+           ("customerId" in data && data.customerId == request.auth.token.shipperDocId))
+        ) ||
+        (
+          hasClaim("shipperAccNum") &&
+          (("shipperAccNum" in data && data.shipperAccNum == request.auth.token.shipperAccNum) ||
+           ("shipperAccount" in data && data.shipperAccount == request.auth.token.shipperAccNum) ||
+           ("customerAccNum" in data && data.customerAccNum == request.auth.token.shipperAccNum) ||
+           ("accountNumber" in data && data.accountNumber == request.auth.token.shipperAccNum))
+        )
+      );
+    }
+
+    function isOwnedInvoiceChild(data) {
+      return "invoiceId" in data &&
+        data.invoiceId is string &&
+        data.invoiceId.size() > 0 &&
+        exists(/databases/$(database)/documents/invoices/$(data.invoiceId)) &&
+        isShipperOwner(get(/databases/$(database)/documents/invoices/$(data.invoiceId)).data);
+    }
+
+    match /customers/{customerId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data);
+      allow update: if isAdmin() ||
+        (isShipperOwner(resource.data) &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(["name", "company", "phone", "city", "address"]));
+      allow create, delete: if isAdmin();
+    }
+
+    match /shipments/{shipmentId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data);
+      allow create: if isAdmin() ||
+        (isShipperOwner(request.resource.data) &&
+         request.resource.data.senderEmail == request.auth.token.email &&
+         request.resource.data.createdByUid == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data);
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin() || isShipperOwner(resource.data);
+    }
+
+    match /invoiceParcels/{parcelId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data) || isOwnedInvoiceChild(resource.data);
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin() || isOwnedInvoiceChild(resource.data);
+    }
+
+    match /invoiceAttachments/{attachmentId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data) || isOwnedInvoiceChild(resource.data);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /codSettlements/{settlementId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data);
+      allow write: if isAdmin();
+    }
+
+    match /shipmentCharges/{chargeId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data);
+      allow create: if isAdmin() ||
+        (isShipperOwner(request.resource.data) &&
+         request.resource.data.shipperEmail == request.auth.token.email);
+      allow update, delete: if isAdmin();
+    }
+
+    match /creditNotes/{noteId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data);
+      allow write: if isAdmin();
+    }
+
+    match /debitNotes/{noteId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data);
+      allow write: if isAdmin();
+    }
+
+    match /pickups/{pickupId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data);
+      allow create: if isAdmin() ||
+        (isShipperOwner(request.resource.data) &&
+         request.resource.data.customerUid == request.auth.uid &&
+         request.resource.data.customerEmail == request.auth.token.email);
+      allow delete: if isAdmin() || isShipperOwner(resource.data);
+      allow update: if isAdmin();
+    }
+
+    match /tickets/{ticketId} {
+      allow read: if isAdmin() || isShipperOwner(resource.data);
+      allow create: if isAdmin() ||
+        (isShipperOwner(request.resource.data) &&
+         request.resource.data.customerUid == request.auth.uid &&
+         request.resource.data.customerEmail == request.auth.token.email);
+      allow update: if isAdmin() ||
+        (isShipperOwner(resource.data) &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["replies"]));
+      allow delete: if isAdmin();
+    }
+
+    match /areas/{areaId} {
+      allow read: if signedIn() && sessionIsValid();
+      allow write: if isAdmin();
+    }
+
+    match /activityLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() ||
+        (isShipperOwner(request.resource.data) &&
+         request.resource.data.customerEmail == request.auth.token.email);
+      allow update, delete: if isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /impersonationSessions/{sessionId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /signupRequests/{requestId} {
+      allow read, update, delete: if isAdmin();
+      allow create: if request.resource.data.keys().hasOnly([
+          "name", "company", "email", "phone", "city", "message", "status", "source", "createdAt"
+        ]) &&
+        request.resource.data.keys().hasAll(["name", "email", "phone", "status", "source", "createdAt"]) &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() > 0 &&
+        request.resource.data.email is string &&
+        request.resource.data.email.size() <= 254 &&
+        request.resource.data.phone is string &&
+        request.resource.data.phone.size() <= 40 &&
+        request.resource.data.status == "Pending" &&
+        request.resource.data.source == "website" &&
+        request.resource.data.createdAt is timestamp;
+    }
+
+    match /contactMessages/{messageId} {
+      allow read, update, delete: if isAdmin();
+      allow create: if request.resource.data.keys().hasOnly([
+          "name", "email", "phone", "subject", "message", "status", "createdAt"
+        ]) &&
+        request.resource.data.keys().hasAll(["name", "email", "subject", "message", "status", "createdAt"]) &&
+        request.resource.data.name is string &&
+        request.resource.data.name.size() > 0 &&
+        request.resource.data.email is string &&
+        request.resource.data.email.size() <= 254 &&
+        request.resource.data.subject is string &&
+        request.resource.data.subject.size() <= 200 &&
+        request.resource.data.message is string &&
+        request.resource.data.message.size() > 0 &&
+        request.resource.data.message.size() <= 5000 &&
+        request.resource.data.status == "New" &&
+        request.resource.data.createdAt is timestamp;
+    }
+
+    match /{document=**} {
+      allow read, write: if isAdmin();
+    }
+  }
+}
