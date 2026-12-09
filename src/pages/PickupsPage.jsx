@@ -9,7 +9,7 @@ import { AppContext } from "../context/AppContext";
 import { inputCls } from "../lib/constants";
 
 export default function PickupsPage() {
-  const { pickups, addPickup, updatePickupStatus, deletePickup, settings } = useContext(AppContext);
+  const { pickups, addPickup, updatePickupStatus, deletePickup, settings, userRole } = useContext(AppContext);
   const [searchValue, setSearchValue] = useState("");
   const [showModal, setShowModal] = useState(false);
 
@@ -76,7 +76,7 @@ export default function PickupsPage() {
             </td>
             <td className="py-3.5">
               <div className="flex items-center gap-1">
-                {r.status !== "Completed" && (
+                {userRole === "admin" && r.status !== "Completed" && (
                   <button
                     onClick={() => updatePickupStatus(r.id, "Completed")}
                     className="p-1 hover:bg-emerald-50 rounded-lg text-emerald-600"

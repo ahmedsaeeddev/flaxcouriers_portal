@@ -1,8 +1,8 @@
 import React, { createContext, useState, useEffect, useContext, useMemo } from "react";
-import { onAuthStateChanged } from "firebase/auth";
 import {
   collection,
   doc,
+  getDoc,
   onSnapshot,
   addDoc,
   setDoc,
@@ -12,8 +12,14 @@ import {
   limit,
   orderBy,
   query,
+  where,
 } from "firebase/firestore";
-import { auth, db } from "../firebase/firebase";
+import { signOut, onAuthStateChanged } from "firebase/auth";
+import {
+  auth,
+  db as adminDb,
+  impersonationAuth,
+} from "../firebase/firebase";
 import { seedInitialData } from "../firebase/firestoreHelpers";
 import {
   ACTIVE_SHIPMENT_STATUSES,
@@ -26,14 +32,19 @@ import {
   RETURN_SHEET_ASSIGNABLE_STATUSES,
   RETURN_SHEET_FINAL_STATUSES,
   RETURN_SHEET_OUTCOME_STATUSES,
+  SHEET_IN_PROGRESS_STATUSES,
   SHIPMENT_STATUS_OPTIONS,
   getShipmentProgress,
   getShipmentStatusProgress,
 } from "../lib/constants";
 import { buildTrackingBinding, findAliasClash, findShipmentByTrackingId } from "../lib/trackingBind";
+import { showAppToast } from "../lib/appToast";
 
 export const AppContext = createContext();
 export const useApp = () => useContext(AppContext);
+
+const ADMIN_EMAILS = new Set(["ops@flaxcouriers.com", "admin@flaxcouriers.com"]);
+const isAdminEmail = (email) => ADMIN_EMAILS.has(String(email || "").toLowerCase());
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -95,14 +106,16 @@ const DELIVERY_ATTEMPT_RESULT_STATUSES = new Set([
   "Partial Delivery",
 ]);
 
+// Helper: syncSheetParcelStatuses is defined below before first use
+
 // Attempt/failure outcomes can recur (Re-attempt → fail → Re-attempt → fail),
 // and parcels can be re-dispatched, so each occurrence must be appended as its
 // own timestamped timeline entry instead of overwriting the previous one.
+// Delivered is a terminal state and should not repeat (use update instead of push).
 const REPEATABLE_DELIVERY_TIMELINE_STATUSES = new Set([
   ...FAILED_DELIVERY_STATUSES,
   "Out for Delivery",
   "Delivery in Progress",
-  "Delivered",
 ]);
 
 const RETURN_SHEET_STATUS_ORDER = {
@@ -119,12 +132,14 @@ const applyStatusToTimeline = (timeline, status, date, note = "", ts = null) => 
   // Only stamp events that are still pending — never falsify the timestamp of
   // an event that already happened.
   const stampIfPending = (event) => (event.done ? event : { ...event, d: date, done: true, ...tsFields });
-  const events = (Array.isArray(timeline) ? timeline : []).map((event) => {
+  let events = (Array.isArray(timeline) ? timeline : []).map((event) => {
     if (status === "In Transit" && event.t === "Picked Up") return stampIfPending(event);
     if (status === "Out for Delivery" && event.t !== status && ["Picked Up", "Received at Origin Hub", "Dispatched", "Out for Delivery"].includes(event.t)) return stampIfPending(event);
-    if (status === "Delivered" && event.t !== "Returned" && event.t !== status) return stampIfPending(event);
+    // For Delivered, don't stamp existing Delivered entries at all — we'll handle below
+    if (status === "Delivered" && event.t === status) return null; // Remove existing Delivered entries
+    if (status === "Delivered" && event.t !== "Returned") return stampIfPending(event);
     return event;
-  });
+  }).filter(Boolean);
   const event = { t: status, d: date, done: true, ...(note ? { note } : {}), ...tsFields };
   if (REPEATABLE_DELIVERY_TIMELINE_STATUSES.has(status)) {
     const last = events[events.length - 1];
@@ -132,9 +147,14 @@ const applyStatusToTimeline = (timeline, status, date, note = "", ts = null) => 
     events.push(event);
     return events;
   }
+  // For non-repeatable statuses like Delivered, update existing entry or add one.
+  // Since we removed all existing Delivered entries above, just add the new one.
   const index = events.findIndex((item) => item.t === status);
-  if (index >= 0) events[index] = { ...events[index], ...event };
-  else events.push(event);
+  if (index >= 0) {
+    events[index] = { ...events[index], ...event };
+  } else {
+    events.push(event);
+  }
   return events;
 };
 
@@ -218,22 +238,33 @@ export function AppProvider({ children }) {
     address: "Office # 431 / C, P.E.C.H.S Block 2, Tariq Road, Karachi",
     photoUrl: "",
   });
-  // Persist role across page refreshes
-  const [userRole, setUserRoleState] = useState(() => localStorage.getItem("fcs_role") || "admin");
-  const setUserRole = (role) => {
+  const [baseUserRole, setBaseUserRole] = useState("client");
+  const setUserRole = () => {
+    const role = isAdminEmail(auth.currentUser?.email) ? "admin" : "client";
     localStorage.setItem("fcs_role", role);
-    setUserRoleState(role);
+    setBaseUserRole(role);
   };
   const [firestoreError, setFirestoreError] = useState(null);
 
-  // ── Firebase Auth User State ──────────────────────────────────────────────
-  const [currentUser, setCurrentUser] = useState(null);
+  const [adminUser, setAdminUser] = useState(null);
+  const [adminAuthReady, setAdminAuthReady] = useState(false);
+  const userRole = baseUserRole;
+  const currentUser = adminUser;
+  const db = adminDb;
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
-      setCurrentUser(user);
+      setAdminUser(user);
+      setBaseUserRole(user && isAdminEmail(user.email) ? "admin" : "client");
+      setAdminAuthReady(true);
     });
     return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    signOut(impersonationAuth).catch((error) => {
+      console.error("Could not clear a saved shipper sign-in session:", error);
+    });
   }, []);
 
   // ── Matching Shipper Profile for Logged-In User ────────────────────────────
@@ -290,17 +321,134 @@ export function AppProvider({ children }) {
 
   // ── Subscribe to Firestore on mount ────────────────────────────────────────
   useEffect(() => {
+    if (!adminAuthReady || !currentUser) return undefined;
     let unsubs = [];
+    let cancelled = false;
 
     const init = async () => {
-      await seedInitialData();
-
       const onError = (err) => {
         console.error("Firestore Listener Error:", err);
         setFirestoreError(err.message);
       };
 
       try {
+        setFirestoreError(null);
+        if (userRole === "admin") {
+          await seedInitialData();
+        }
+        if (cancelled) return;
+
+        if (userRole !== "admin") {
+          setShipments([]);
+          setCustomers([]);
+          setPickups([]);
+          setInvoices([]);
+          setInvoiceParcels([]);
+          setInvoiceAttachments([]);
+          setTickets([]);
+          setAreas([]);
+          setCodSettlements([]);
+          setThirdPartyRiders([]);
+          setDeliverySheets([]);
+          setReturnSheets([]);
+          setNotifications([]);
+          setActivityLogs([]);
+          setRateCards([]);
+          setShipmentCharges([]);
+          setPayments([]);
+          setCreditNotes([]);
+          setDebitNotes([]);
+          setRiderSettlements([]);
+          setSettings((previous) => ({
+            ...previous,
+            webhookUrl: "",
+            emailNotif: false,
+            smsNotif: false,
+            whatsappNotif: false,
+          }));
+          setProfile({
+            name: currentUser?.displayName || currentUser?.email || "Shipper",
+            email: currentUser?.email || "",
+            phone: "",
+            address: "",
+            photoUrl: "",
+          });
+
+          const email = String(currentUser?.email || "").toLowerCase();
+          const uid = currentUser?.uid || "";
+          const accountNumber = String(currentShipper?.accNum || "");
+          const shipperDocId = String(currentShipper?._docId || "");
+          const subscribeOwnedCollection = (collectionName, criteria, setter) => {
+            const snapshotsByQuery = new Map();
+            const publish = () => {
+              const rows = new Map();
+              snapshotsByQuery.forEach((snapshotRows) => {
+                snapshotRows.forEach((row) => rows.set(row._docId, row));
+              });
+              setter([...rows.values()]);
+            };
+            const seen = new Set();
+            criteria.forEach(({ field, value }) => {
+              if (!value) return;
+              const key = `${field}:${value}`;
+              if (seen.has(key)) return;
+              seen.add(key);
+              unsubs.push(onSnapshot(
+                query(collection(db, collectionName), where(field, "==", value)),
+                (snap) => {
+                  snapshotsByQuery.set(key, snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+                  publish();
+                },
+                onError
+              ));
+            });
+          };
+
+          const ownerCriteria = (emailField, uidField, accountField, idField) => [
+            { field: emailField, value: email },
+            { field: uidField, value: uid },
+            { field: accountField, value: accountNumber },
+            { field: idField, value: shipperDocId },
+          ];
+
+          subscribeOwnedCollection("shipments", [
+            ...ownerCriteria("senderEmail", "shipperUid", "shipperAccNum", "shipperId"),
+          ], setShipments);
+          subscribeOwnedCollection("customers", [
+            { field: "email", value: email },
+          ], setCustomers);
+          subscribeOwnedCollection("pickups", [
+            { field: "customerEmail", value: email },
+            { field: "customerUid", value: uid },
+            { field: "customerAccNum", value: accountNumber },
+          ], setPickups);
+          subscribeOwnedCollection("invoices", [
+            ...ownerCriteria("shipperEmail", "shipperUid", "shipperAccount", "shipperId"),
+            { field: "customerId", value: shipperDocId },
+            { field: "accountNumber", value: accountNumber },
+          ], setInvoices);
+          subscribeOwnedCollection("shipmentCharges", [
+            ...ownerCriteria("shipperEmail", "shipperUid", "shipperAccount", "shipperId"),
+          ], setShipmentCharges);
+          subscribeOwnedCollection("tickets", [
+            { field: "customerEmail", value: email },
+            { field: "customerUid", value: uid },
+            { field: "customerAccNum", value: accountNumber },
+          ], setTickets);
+          subscribeOwnedCollection("codSettlements", [
+            ...ownerCriteria("shipperEmail", "shipperUid", "shipperAccount", "shipperId"),
+            { field: "customerId", value: shipperDocId },
+            { field: "accountNumber", value: accountNumber },
+          ], setCodSettlements);
+
+          unsubs.push(onSnapshot(
+            collection(db, "areas"),
+            (snap) => setAreas(snap.docs.map((d) => ({ _docId: d.id, ...d.data() }))),
+            onError
+          ));
+          return;
+        }
+
         unsubs.push(
           onSnapshot(
             collection(db, "shipments"),
@@ -545,8 +693,56 @@ export function AppProvider({ children }) {
     };
 
     init();
-    return () => unsubs.forEach((u) => u && u());
-  }, []);
+    return () => {
+      cancelled = true;
+      unsubs.forEach((u) => u && u());
+    };
+  }, [db, userRole, adminAuthReady, currentUser?.uid, currentUser?.email, currentShipper?._docId, currentShipper?.accNum]);
+
+  useEffect(() => {
+    if (userRole === "admin" || !adminAuthReady) return undefined;
+    const invoiceIds = [...new Set(invoices.flatMap((invoice) =>
+      [invoice._docId, invoice.id].filter(Boolean).map(String)
+    ))];
+    if (invoiceIds.length === 0) {
+      setInvoiceParcels([]);
+      setInvoiceAttachments([]);
+      return undefined;
+    }
+
+    const parcelRows = new Map();
+    const attachmentRows = new Map();
+    const unsubs = [];
+    const publish = () => {
+      setInvoiceParcels([...parcelRows.values()].flat());
+      setInvoiceAttachments([...attachmentRows.values()].flat());
+    };
+    invoiceIds.forEach((invoiceId) => {
+      unsubs.push(onSnapshot(
+        query(collection(db, "invoiceParcels"), where("invoiceId", "==", invoiceId)),
+        (snap) => {
+          parcelRows.set(invoiceId, snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+          publish();
+        },
+        (error) => {
+          console.error("Could not load shipper invoice parcels:", error);
+          setFirestoreError(error.message);
+        }
+      ));
+      unsubs.push(onSnapshot(
+        query(collection(db, "invoiceAttachments"), where("invoiceId", "==", invoiceId)),
+        (snap) => {
+          attachmentRows.set(invoiceId, snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+          publish();
+        },
+        (error) => {
+          console.error("Could not load shipper invoice attachments:", error);
+          setFirestoreError(error.message);
+        }
+      ));
+    });
+    return () => unsubs.forEach((unsubscribe) => unsubscribe());
+  }, [db, userRole, adminAuthReady, invoices]);
 
   // ── Apply CSS variables on settings change ────────────────────────────────
   useEffect(() => {
@@ -560,6 +756,7 @@ export function AppProvider({ children }) {
 
   // ── Notifications ─────────────────────────────────────────────────────────
   const addNotification = async (text) => {
+    if (userRole !== "admin") return;
     try {
       await addDoc(collection(db, "notifications"), {
         text,
@@ -590,6 +787,11 @@ export function AppProvider({ children }) {
         createdAtISO: new Date().toISOString(),
         user: actor,
         userRole,
+        ...(userRole === "client" ? {
+          customerUid: currentUser?.uid || "",
+          customerEmail: currentUser?.email?.toLowerCase() || "",
+          customerAccNum: currentShipper?.accNum || "",
+        } : {}),
         actionType: String(actionType || "UPDATE").toUpperCase(),
         objectType: String(objectType || "Unknown"),
         objectId: String(objectId ?? ""),
@@ -653,6 +855,8 @@ export function AppProvider({ children }) {
       date: dateStr,
       sender: shipmentData.senderName || currentShipper?.name || (userRole === "admin" ? "" : currentUser?.displayName || ""),
       senderEmail: shipmentData.senderEmail || currentShipper?.email || (userRole === "admin" ? "" : currentUser?.email || ""),
+      shipperUid: userRole === "admin" ? "" : currentUser?.uid || "",
+      shipperId: userRole === "admin" ? "" : currentShipper?._docId || "",
       shipperAccNum: shipmentData.shipperAccNum || currentShipper?.accNum || "",
       senderPhone: shipmentData.senderPhone || currentShipper?.phone || (userRole === "admin" ? "" : ""),
       senderAddress: shipmentData.senderAddress || currentShipper?.address || (userRole === "admin" ? "" : ""),
@@ -674,6 +878,7 @@ export function AppProvider({ children }) {
         { t: "Delivered", d: "Pending", done: false },
       ],
       createdAt: Date.now(),
+      createdByUid: currentUser?.uid || "",
     };
 
     await addDoc(collection(db, "shipments"), newShipment);
@@ -757,7 +962,10 @@ export function AppProvider({ children }) {
         date: dateStr,
         sender: s.senderName || currentShipper?.name || "",
         senderEmail: currentUser?.email || s.senderEmail || "",
+        shipperUid: userRole === "admin" ? "" : currentUser?.uid || "",
+        shipperId: userRole === "admin" ? "" : currentShipper?._docId || "",
         shipperAccNum: currentShipper?.accNum || s.shipperAccNum || "",
+        createdByUid: currentUser?.uid || "",
         senderPhone: s.senderPhone || "",
         senderAddress: s.senderAddress || "",
         receiverPhone: s.receiverPhone || "",
@@ -844,6 +1052,41 @@ export function AppProvider({ children }) {
     });
   };
 
+  // Keep parcel rows on delivery/return sheets in sync when a shipment's
+  // status is changed outside the sheet editor (bulk updates, dashboard,
+  // admin override). Without this, a sheet parcel can stay "Out for Delivery"
+  // forever and block the sheet from being closed even though the parcel was
+  // already marked e.g. "Customer Not Available" (re-attempt tomorrow).
+  const syncSheetParcelStatuses = async (shipmentIds, newStatus) => {
+    const ids = new Set((shipmentIds || []).filter(Boolean));
+    if (ids.size === 0) return;
+    const now = Date.now();
+    const dateTime = new Date(now).toLocaleString();
+    const syncCollection = async (sheets, collectionName, allowedStatuses) => {
+      if (!allowedStatuses.includes(newStatus)) return;
+      const writes = [];
+      sheets.forEach((sheet) => {
+        if (!sheet._docId || !(sheet.parcels || []).some((parcel) => ids.has(parcel.shipmentId))) return;
+        const parcels = sheet.parcels.map((parcel) =>
+          ids.has(parcel.shipmentId) ? { ...parcel, status: newStatus } : parcel
+        );
+        writes.push(updateDoc(doc(db, collectionName, sheet._docId), {
+          parcels,
+          updatedAt: now,
+          history: [
+            ...(sheet.history || []),
+            { action: `Shipment status → ${newStatus}`, dateTime, status: sheet.status },
+          ],
+        }));
+      });
+      await Promise.all(writes);
+    };
+    await Promise.all([
+      syncCollection(deliverySheets, "deliverySheets", DELIVERY_SHEET_OUTCOME_STATUSES),
+      syncCollection(returnSheets, "returnSheets", RETURN_SHEET_OUTCOME_STATUSES),
+    ]);
+  };
+
   const updateShipmentStatus = async (id, newStatus) => {
     if (userRole !== "admin") {
       throw new Error("Only an admin can update shipment status.");
@@ -869,6 +1112,7 @@ export function AppProvider({ children }) {
       deliveryAttempt: Math.max(0, Number(shipment.deliveryAttempt) || 0) +
         (newStatus !== shipment.status && DELIVERY_ATTEMPT_RESULT_STATUSES.has(newStatus) ? 1 : 0),
     });
+    await syncSheetParcelStatuses([id], newStatus);
     await addNotification(`Shipment ${id} status updated to ${newStatus}`);
     await logActivity({
       actionType: "UPDATE",
@@ -945,6 +1189,7 @@ export function AppProvider({ children }) {
     }
 
     const updatedIds = updates.map(({ shipment }) => shipment.id);
+    await syncSheetParcelStatuses(updatedIds, newStatus);
     await addNotification(
       `Updated ${updatedIds.length} parcel${updatedIds.length === 1 ? "" : "s"} to ${newStatus}` +
         (skipped.length ? ` (${skipped.length} skipped)` : "")
@@ -1297,12 +1542,35 @@ export function AppProvider({ children }) {
     const nextStatus = updates.status || sheet.status;
     if (!["Open", "Close"].includes(nextStatus)) throw new Error("Choose Open or Close for the sheet status.");
 
-    const parcels = (updates.parcels || sheet.parcels || []).map((parcel) => ({ ...parcel }));
+    const parcels = (updates.parcels || sheet.parcels || []).map((parcel) => {
+      const next = { ...parcel };
+      const shipment = shipments.find((item) => item.id === parcel.shipmentId);
+      // Adopt the live shipment outcome when the sheet parcel is still marked
+      // in-progress, empty, or invalid — covers sheets saved before parcel sync
+      // existed, and any status changed through a path that doesn't touch the
+      // sheet. Outcomes like "Customer Not Available" / "Re-attempt" mean the
+      // parcel comes back tomorrow, so they must never block closing the sheet.
+      const shipmentHasOutcome =
+        shipment &&
+        DELIVERY_SHEET_OUTCOME_STATUSES.includes(shipment.status) &&
+        !SHEET_IN_PROGRESS_STATUSES.includes(shipment.status);
+      const parcelNeedsOutcome =
+        !next.status ||
+        !DELIVERY_SHEET_OUTCOME_STATUSES.includes(next.status) ||
+        SHEET_IN_PROGRESS_STATUSES.includes(next.status);
+      if (shipmentHasOutcome && parcelNeedsOutcome) {
+        console.log(`[Sheet close] Reconciling parcel ${parcel.shipmentId}: "${next.status}" → "${shipment.status}"`);
+        next.status = shipment.status;
+      }
+      return next;
+    });
     const parcelIds = parcels.map((parcel) => parcel.shipmentId);
     if (new Set(parcelIds).size !== parcelIds.length) throw new Error("A parcel can appear only once on a delivery sheet.");
     if (parcels.length === 0) throw new Error("A delivery sheet must contain at least one parcel.");
-    if (nextStatus === "Close" && parcels.some((parcel) => ["Out for Delivery", "Delivery in Progress"].includes(parcel.status))) {
-      throw new Error("Update every in-progress parcel before closing this delivery sheet.");
+    const inProgress = parcels.filter((parcel) => SHEET_IN_PROGRESS_STATUSES.includes(parcel.status));
+    if (nextStatus === "Close" && inProgress.length > 0) {
+      console.error("[Sheet close] Blocked by in-progress parcels:", inProgress.map((p) => ({ id: p.shipmentId, status: p.status })));
+      throw new Error(`Update every in-progress parcel before closing this delivery sheet. Found ${inProgress.length} in-progress: ${inProgress.map((p) => p.status).join(", ")}`);
     }
 
     const otherOpenAssignments = new Set(
@@ -1329,7 +1597,7 @@ export function AppProvider({ children }) {
         throw new Error(`Parcel ${parcel.shipmentId} cannot be moved back to an earlier status.`);
       }
       const deliveryAttempt = Math.max(Number(parcel.deliveryAttempt) || 0, Number(shipment.deliveryAttempt) || 0) +
-        (["Out for Delivery", "Delivery in Progress"].includes(shipment.status) &&
+        (SHEET_IN_PROGRESS_STATUSES.includes(shipment.status) &&
           DELIVERY_ATTEMPT_RESULT_STATUSES.has(parcel.status) ? 1 : 0);
       return {
         parcel: { ...parcel, deliveryAttempt },
@@ -1864,6 +2132,9 @@ export function AppProvider({ children }) {
       time: pickupData.time || "12:00-14:00",
       status: "Scheduled",
       address: pickupData.address || "",
+      customerUid: userRole === "admin" ? "" : currentUser?.uid || "",
+      customerEmail: userRole === "admin" ? "" : currentUser?.email?.toLowerCase() || "",
+      customerAccNum: userRole === "admin" ? "" : currentShipper?.accNum || "",
     };
     await addDoc(collection(db, "pickups"), newPickup);
     await addNotification(`Scheduled new pickup request ${id}`);
@@ -2012,6 +2283,9 @@ export function AppProvider({ children }) {
       ...(invoiceData.shipperId ? {
         shipperId: invoiceData.shipperId,
         shipperAccount: invoiceData.shipperAccount || "",
+        shipperEmail: customers.find((customer) =>
+          customer._docId === invoiceData.shipperId || customer.accNum === invoiceData.shipperAccount
+        )?.email?.toLowerCase() || "",
         deliveredParcelCount: Number(invoiceData.deliveredParcelCount) || 0,
         totalDeliveredParcelCount: Number(invoiceData.totalDeliveredParcelCount) || 0,
         totalCODAmount: Number(invoiceData.totalCODAmount) || 0,
@@ -2139,6 +2413,14 @@ export function AppProvider({ children }) {
     if (userRole !== "admin") throw new Error("Only an admin can create invoices.");
     const batch = writeBatch(db);
     const invoiceRef = doc(collection(db, "invoices"));
+    const invoiceShipper = customers.find((customer) =>
+      customer._docId === invoiceData.shipperId || customer.accNum === invoiceData.shipperAccount
+    );
+    const shipperOwnerFields = {
+      shipperId: invoiceData.shipperId || invoiceShipper?._docId || "",
+      shipperAccount: invoiceData.shipperAccount || invoiceShipper?.accNum || "",
+      shipperEmail: invoiceShipper?.email?.toLowerCase() || "",
+    };
     const parcelIds = [...new Set(
       (selectedParcels || []).flatMap((parcel) => [parcel?._docId, parcel?.id, parcel?.trackingNo].filter(Boolean).map(String))
     )];
@@ -2146,6 +2428,7 @@ export function AppProvider({ children }) {
     const newInvoice = Object.fromEntries(
       Object.entries({
         ...invoiceData,
+        ...shipperOwnerFields,
         invoiceNo: invoiceData.invoiceNo,
         parcelIds,
         totalParcels: selectedParcels.length,
@@ -2165,6 +2448,7 @@ export function AppProvider({ children }) {
       const parcelRef = doc(collection(db, "invoiceParcels"));
       batch.set(parcelRef, {
         invoiceId: invoiceRef.id,
+        ...shipperOwnerFields,
         parcelId: String(parcelId),
         parcelDocId: parcel._docId ? String(parcel._docId) : "",
         trackingNo: String(parcel.id || parcel.trackingNo || ""),
@@ -2187,17 +2471,35 @@ export function AppProvider({ children }) {
 
   const updateInvoice = async (invoiceId, invoiceData, selectedParcels) => {
     if (userRole !== "admin") throw new Error("Only an admin can update invoices.");
-    const batch = writeBatch(db);
     const invoice = invoices.find((inv) => inv._docId === invoiceId || inv.id === invoiceId);
     const docId = invoice?._docId || invoiceId;
+    const invoiceRef = doc(db, "invoices", docId);
+    const latestInvoiceSnapshot = await getDoc(invoiceRef);
+    if (!latestInvoiceSnapshot.exists()) throw new Error("Invoice no longer exists.");
+    const latestInvoice = latestInvoiceSnapshot.data();
+    if ([latestInvoice.paymentStatus, latestInvoice.status]
+      .some((status) => String(status || "").trim().toLowerCase() === "paid")) {
+      throw new Error("Paid invoices cannot be edited.");
+    }
+
+    const batch = writeBatch(db);
+    const invoiceShipper = customers.find((customer) =>
+      customer._docId === (invoiceData.shipperId || invoice?.shipperId) ||
+      customer.accNum === (invoiceData.shipperAccount || invoice?.shipperAccount)
+    );
+    const shipperOwnerFields = {
+      shipperId: invoiceData.shipperId || invoice?.shipperId || invoiceShipper?._docId || "",
+      shipperAccount: invoiceData.shipperAccount || invoice?.shipperAccount || invoiceShipper?.accNum || "",
+      shipperEmail: invoiceShipper?.email?.toLowerCase() || invoice?.shipperEmail || "",
+    };
     const parcelIds = [...new Set(
       (selectedParcels || []).flatMap((parcel) => [parcel?._docId, parcel?.id, parcel?.trackingNo].filter(Boolean).map(String))
     )];
 
-    const invoiceRef = doc(db, "invoices", docId);
     batch.update(invoiceRef, Object.fromEntries(
       Object.entries({
         ...invoiceData,
+        ...shipperOwnerFields,
         parcelIds,
         totalParcels: selectedParcels.length,
         parcelCount: selectedParcels.length,
@@ -2218,6 +2520,7 @@ export function AppProvider({ children }) {
       const parcelRef = doc(collection(db, "invoiceParcels"));
       batch.set(parcelRef, {
         invoiceId: docId,
+        ...shipperOwnerFields,
         parcelId: String(parcelId),
         parcelDocId: parcel._docId ? String(parcel._docId) : "",
         trackingNo: String(parcel.id || parcel.trackingNo || ""),
@@ -2282,8 +2585,12 @@ export function AppProvider({ children }) {
 
   const addInvoiceAttachment = async (invoiceId, file) => {
     const attachmentRef = doc(collection(db, "invoiceAttachments"));
+    const invoice = invoices.find((item) => item._docId === invoiceId || item.id === invoiceId);
     await setDoc(attachmentRef, {
       invoiceId,
+      shipperId: invoice?.shipperId || "",
+      shipperAccount: invoice?.shipperAccount || "",
+      shipperEmail: invoice?.shipperEmail || "",
       fileName: file.name,
       fileSize: file.size,
       fileType: file.type,
@@ -2418,9 +2725,14 @@ export function AppProvider({ children }) {
 
   // Create shipment charge record
   const createShipmentCharge = async (shipmentId, chargeData) => {
+    const shipment = shipments.find((item) => item.id === shipmentId);
     const newCharge = {
-      shipmentId,
       ...chargeData,
+      shipmentId,
+      shipperId: shipment?.shipperId || currentShipper?._docId || "",
+      shipperAccount: shipment?.shipperAccNum || currentShipper?.accNum || "",
+      shipperEmail: shipment?.senderEmail?.toLowerCase() || currentShipper?.email?.toLowerCase() || currentUser?.email?.toLowerCase() || "",
+      shipperUid: shipment?.shipperUid || (userRole === "admin" ? "" : currentUser?.uid || ""),
       createdAt: Date.now(),
       status: "Calculated",
     };
@@ -2522,9 +2834,15 @@ export function AppProvider({ children }) {
 
   // COD Settlements
   const createCodSettlement = async (settlementData) => {
+    const settlementShipper = customers.find((customer) =>
+      customer._docId === settlementData.shipperId ||
+      customer.accNum === settlementData.shipperAccount
+    );
     const newSettlement = {
       id: "COD-" + Math.floor(1000 + Math.random() * 8999),
       shipperId: settlementData.shipperId,
+      shipperAccount: settlementData.shipperAccount || settlementShipper?.accNum || "",
+      shipperEmail: settlementData.shipperEmail || settlementShipper?.email?.toLowerCase() || "",
       shipperName: settlementData.shipperName,
       periodFrom: settlementData.periodFrom,
       periodTo: settlementData.periodTo,
@@ -2684,7 +3002,7 @@ export function AppProvider({ children }) {
     const ticket = tickets.find((t) => t.id === id);
     if (!ticket || !ticket._docId) return;
 
-    const updates = { status };
+    const updates = userRole === "admin" ? { status } : {};
     if (replyText) {
       const existingReplies = ticket.replies || [];
       updates.replies = [
@@ -2697,6 +3015,7 @@ export function AppProvider({ children }) {
         },
       ];
     }
+    if (Object.keys(updates).length === 0) return;
     await updateDoc(doc(db, "tickets", ticket._docId), updates);
     await addNotification(`Support ticket ${id} updated to ${status}`);
     await logActivity({
@@ -2879,6 +3198,7 @@ export function AppProvider({ children }) {
         // Mutations
         addNotification,
         logActivity,
+        showAppToast,
         addShipment,
         addBulkShipments,
         updateShipmentStatus,

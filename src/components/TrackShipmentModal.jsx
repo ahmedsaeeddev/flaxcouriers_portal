@@ -36,6 +36,7 @@ export default function TrackShipmentModal({ isOpen, onClose, shipment, allShipm
   const contextShipments = appContext?.shipments || [];
   const [activeId, setActiveId] = useState(shipment?.id || "");
   const [inputVal, setInputVal] = useState("");
+  const [searchLoading, setSearchLoading] = useState(false);
 
   const getRealRider = (s) => {
     if (!s) return null;
@@ -80,10 +81,14 @@ export default function TrackShipmentModal({ isOpen, onClose, shipment, allShipm
   const handleSearch = (e) => {
     if (e) e.preventDefault();
     if (!inputVal.trim()) return;
-    const found = findShipmentByQuery(allShipments, inputVal);
-    if (found) {
-      setActiveId(found.id);
-    }
+    setSearchLoading(true);
+    setTimeout(() => {
+      const found = findShipmentByQuery(allShipments, inputVal);
+      if (found) {
+        setActiveId(found.id);
+      }
+      setSearchLoading(false);
+    }, 600);
   };
 
   const codVal = activeShipment.cod
@@ -220,16 +225,23 @@ export default function TrackShipmentModal({ isOpen, onClose, shipment, allShipm
             <div className="bg-black text-white font-bold text-xs px-3.5 py-1.5 uppercase tracking-wider">
               Shipment Tracking Summary
             </div>
-            <div className="p-3.5 space-y-1.5 text-xs text-slate-800">
-              <div>
-                <span className="font-medium">Current Status : </span>
-                <span className="font-bold text-slate-900">{activeShipment.status || "Order"}</span>
+            {searchLoading ? (
+              <div className="p-3.5 flex items-center justify-center gap-2 text-xs text-slate-500">
+                <div className="h-5 w-5 border-2 border-[#F4C430] border-t-transparent rounded-full animate-spin" />
+                <span>Searching...</span>
               </div>
-              <div>
-                <span className="font-medium">Date Time : </span>
-                <span className="text-slate-700">{formatTrackingDate(latestEvent.d || activeShipment.date)}</span>
+            ) : (
+              <div className="p-3.5 space-y-1.5 text-xs text-slate-800">
+                <div>
+                  <span className="font-medium">Current Status : </span>
+                  <span className="font-bold text-slate-900">{activeShipment.status || "Order"}</span>
+                </div>
+                <div>
+                  <span className="font-medium">Date Time : </span>
+                  <span className="text-slate-700">{formatTrackingDate(latestEvent.d || activeShipment.date)}</span>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Section 3: Tracking History */}

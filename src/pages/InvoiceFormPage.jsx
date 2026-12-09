@@ -21,9 +21,11 @@ import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import {
   formatPKR,
+  parseMoney,
   formatInvoiceDate,
   generateInvoiceNumber,
   filterParcelsForInvoice,
+  getInvoiceDailyOverview,
   summarizeLedger,
   collectInvoicedParcelKeys,
   resolveInvoiceParcels,
@@ -36,6 +38,12 @@ export default function InvoiceFormPage({ readOnly = false }) {
   const navigate = useNavigate();
   const { shipments, customers, currentUser, settings, invoices, invoiceParcels, createInvoice, updateInvoice } = useApp();
   const isExisting = !!id;
+  const invoiceRecord = isExisting
+    ? (invoices || []).find((invoice) => invoice._docId === id || invoice.id === id)
+    : null;
+  const isPaidInvoice = [invoiceRecord?.paymentStatus, invoiceRecord?.status]
+    .some((status) => String(status || "").trim().toLowerCase() === "paid");
+  const isFormReadOnly = readOnly || (isExisting && (!invoiceRecord || isPaidInvoice));
   const hydrated = useRef(false);
   const parcelsHydrated = useRef(false);
 
@@ -91,6 +99,10 @@ export default function InvoiceFormPage({ readOnly = false }) {
       if (invoice && !hydrated.current) {
         hydrated.current = true;
         const matchedCustomer = findInvoiceCustomer(invoice, customers);
+        const savedPaymentStatus = [invoice.paymentStatus, invoice.status]
+          .some((status) => String(status || "").trim().toLowerCase() === "paid")
+          ? "Paid"
+          : "Unpaid";
         setForm({
           customerId: "",
           invoiceNo: "",
@@ -131,6 +143,7 @@ export default function InvoiceFormPage({ readOnly = false }) {
           parcelFrom: invoice.parcelFrom || "",
           parcelTo: invoice.parcelTo || "",
           parcelLimit: invoice.parcelLimit || "",
+          paymentStatus: savedPaymentStatus,
           branch: invoice.branch || "Main Branch",
         });
       }
@@ -309,7 +322,7 @@ export default function InvoiceFormPage({ readOnly = false }) {
   // Handle form submission
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (readOnly) return;
+    if (isFormReadOnly) return;
     setLoading(true);
     setErrors({});
 
@@ -365,7 +378,7 @@ export default function InvoiceFormPage({ readOnly = false }) {
       navigate("/invoices");
     } catch (error) {
       console.error("Error saving invoice:", error);
-      alert("Error saving invoice. Please try again.");
+      alert(error.message || "Error saving invoice. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -425,7 +438,7 @@ export default function InvoiceFormPage({ readOnly = false }) {
         parcelCount: selectedParcels.length,
         totalParcels: selectedParcels.length,
       };
-      await generateCustomerInvoicePDF(invoice, selectedParcels, selectedCustomer, settings);
+      await generateCustomerInvoicePDF(invoice, selectedParcels, selectedCustomer, settings, dailyOverview);
     } catch (error) {
       console.error("Error generating invoice PDF:", error);
       alert("Could not generate the invoice PDF. Please try again.");
@@ -434,6 +447,37 @@ export default function InvoiceFormPage({ readOnly = false }) {
 
   // Get selected customer
   const selectedCustomer = customers.find((c) => c._docId === form.customerId || c.id === form.customerId);
+  const dailyOverview = useMemo(
+    () => getInvoiceDailyOverview(form, shipments, customers),
+    [shipments, customers, form.customerId, form.parcelFrom, form.parcelTo]
+  );
+  const dailyShipments = dailyOverview?.parcels || [];
+  const dailyDeliveredCount = dailyShipments.filter(
+    (shipment) => String(shipment.status || "").trim().toLowerCase() === "delivered"
+  ).length;
+  const dailyStatusCounts = dailyShipments.reduce((counts, shipment) => {
+    const status = String(shipment.status || "Unknown").trim() || "Unknown";
+    counts[status] = (counts[status] || 0) + 1;
+    return counts;
+  }, {});
+  const dailyStatusRows = Object.entries(dailyStatusCounts).sort(([statusA], [statusB]) =>
+    statusA.localeCompare(statusB)
+  );
+  const dailyCodTotal = dailyShipments.reduce(
+    (total, shipment) => total + parseMoney(shipment.codAmount ?? shipment.cod),
+    0
+  );
+  const dailyDeliveredCodTotal = dailyShipments.reduce(
+    (total, shipment) => String(shipment.status || "").trim().toLowerCase() === "delivered"
+      ? total + parseMoney(shipment.codAmount ?? shipment.cod)
+      : total,
+    0
+  );
+  const dailyDeliveryTotal = dailyShipments.reduce(
+    (total, shipment) => total + parseMoney(shipment.deliveryCharges ?? shipment.deliveryCharge),
+    0
+  );
+  const isSingleDayRange = Boolean(form.parcelFrom && form.parcelFrom === form.parcelTo);
 
   return (
     <div className="min-h-screen bg-[#e4e4e4] p-4">
@@ -449,8 +493,17 @@ export default function InvoiceFormPage({ readOnly = false }) {
         {/* Invoice Form */}
         <Card>
           <div className="p-0">
+            {isFormReadOnly && (
+              <div className="mx-6 mt-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                {isPaidInvoice
+                  ? "This invoice is marked Paid and can no longer be edited."
+                  : invoiceRecord
+                    ? <>This invoice is in read-only view. Choose <strong>Edit Invoice</strong> to make changes.</>
+                    : "Loading invoice details..."}
+              </div>
+            )}
             <form onSubmit={handleSubmit} className="p-6">
-              <fieldset disabled={readOnly} className="border-0 m-0 p-0 min-w-0">
+              <fieldset disabled={isFormReadOnly} className="border-0 m-0 p-0 min-w-0">
               {/* Header */}
               <div className="flex items-start justify-between mb-6 pb-4 border-b-2 border-slate-200">
                 <div className="flex items-center gap-4">
@@ -662,9 +715,92 @@ export default function InvoiceFormPage({ readOnly = false }) {
                 </div>
               </div>
 
+              {selectedCustomer && (form.parcelFrom || form.parcelTo) && (
+                <section className="mb-6 rounded-lg border border-slate-200 bg-white p-4">
+                  <div className="mb-3">
+                    <h3 className="font-semibold text-slate-700">
+                      {isSingleDayRange ? "Daily shipment overview" : "Shipment overview"}
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-500">
+                      All shipments for {selectedCustomer.name || selectedCustomer.company || "this shipper"} in the selected date range, including previously invoiced parcels. Click Filter above to refresh the invoice parcel selection below.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+                    {[
+                      ["Total parcels", dailyShipments.length],
+                      ["Delivered", dailyDeliveredCount],
+                      ["Other statuses", dailyShipments.length - dailyDeliveredCount],
+                      ["Total COD", formatPKR(dailyCodTotal)],
+                      ["Delivered COD", formatPKR(dailyDeliveredCodTotal)],
+                      ["Delivery charges", formatPKR(dailyDeliveryTotal)],
+                    ].map(([label, value]) => (
+                      <div key={label} className="rounded-md bg-slate-50 p-3">
+                        <p className="text-xs text-slate-500">{label}</p>
+                        <p className="mt-1 text-sm font-semibold tabular-nums text-slate-800">{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                  {dailyShipments.length > 0 ? (
+                    <>
+                      <div className="mt-4 max-w-md divide-y divide-slate-100">
+                        {dailyStatusRows.map(([status, count]) => (
+                          <div key={status} className="flex items-center justify-between py-2 text-sm">
+                            <span className="text-slate-600">{status}</span>
+                            <span className="font-medium tabular-nums text-slate-800">{count}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
+                        <table className="w-full min-w-[900px] text-sm">
+                          <thead className="bg-slate-50">
+                            <tr className="border-b border-slate-200">
+                              <th className="px-3 py-2 text-left">#</th>
+                              <th className="px-3 py-2 text-left">Tracking number</th>
+                              <th className="px-3 py-2 text-left">Receiver</th>
+                              <th className="px-3 py-2 text-left">Phone</th>
+                              <th className="px-3 py-2 text-left">Destination</th>
+                              <th className="px-3 py-2 text-left">Status</th>
+                              <th className="px-3 py-2 text-right">Pieces / weight</th>
+                              <th className="px-3 py-2 text-right">COD</th>
+                              <th className="px-3 py-2 text-right">Delivery charge</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {dailyShipments.map((shipment, index) => (
+                              <tr key={shipment._docId || shipment.id || index} className="border-b border-slate-100">
+                                <td className="px-3 py-2 tabular-nums text-slate-500">{index + 1}</td>
+                                <td className="px-3 py-2 font-mono text-xs">{shipment.trackingNo || shipment.id || shipment._docId || "—"}</td>
+                                <td className="px-3 py-2">{shipment.receiverName || shipment.cust || "—"}</td>
+                                <td className="px-3 py-2">{shipment.receiverPhone || "—"}</td>
+                                <td className="px-3 py-2">{shipment.city || "—"}</td>
+                                <td className="px-3 py-2">{shipment.status || "Unknown"}</td>
+                                <td className="px-3 py-2 text-right">
+                                  {[shipment.pieces, shipment.weight].filter((value) => value !== undefined && value !== "").join(" / ") || "—"}
+                                </td>
+                                <td className="px-3 py-2 text-right">{formatPKR(shipment.codAmount ?? shipment.cod)}</td>
+                                <td className="px-3 py-2 text-right">
+                                  {formatPKR(shipment.deliveryCharges ?? shipment.deliveryCharge)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="mt-4 text-sm text-slate-500">No shipments found for this shipper and date range.</p>
+                  )}
+                </section>
+              )}
+
               {/* Parcel List */}
               <div className="mb-6">
-                <h3 className="font-semibold text-slate-700 mb-3">Parcel List</h3>
+                <h3 className="font-semibold text-slate-700 mb-3">
+                  Parcel List
+                  <span className="ml-2 text-sm font-normal text-slate-500">
+                    ({selectedParcels.length} {selectedParcels.length === 1 ? "parcel" : "parcels"})
+                  </span>
+                </h3>
                 {!parcelsLoaded ? (
                   <div className="border-2 border-dashed border-slate-300 rounded-lg p-8 text-center text-slate-400">
                     Parcel List is Empty Please Filter
@@ -678,6 +814,7 @@ export default function InvoiceFormPage({ readOnly = false }) {
                     <table className="w-full text-sm">
                       <thead className="bg-slate-50">
                         <tr className="border-b border-slate-200">
+                          <th className="py-2 px-3 text-left">#</th>
                           <th className="py-2 px-3 text-left">CN</th>
                           <th className="py-2 px-3 text-left">City</th>
                           <th className="py-2 px-3 text-left">COD</th>
@@ -689,6 +826,7 @@ export default function InvoiceFormPage({ readOnly = false }) {
                       <tbody>
                         {selectedParcels.map((parcel, index) => (
                           <tr key={parcel.id || index} className="border-b border-slate-100 hover:bg-slate-50">
+                            <td className="py-2 px-3 font-medium text-slate-500">{index + 1}</td>
                             <td className="py-2 px-3 font-mono text-xs">{parcel.trackingNo || parcel.id}</td>
                             <td className="py-2 px-3">{parcel.city || "-"}</td>
                             <td className="py-2 px-3">{formatPKR(parcel.cod || parcel.codAmount || "0")}</td>
@@ -705,14 +843,23 @@ export default function InvoiceFormPage({ readOnly = false }) {
                               </span>
                             </td>
                             <td className="py-2 px-3">
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveParcel(parcel)}
-                                className="text-red-500 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded"
-                                title="Remove from invoice"
-                              >
-                                <Trash2 size={16} />
-                              </button>
+                              {isFormReadOnly ? (
+                                <span
+                                  className="inline-flex px-2 py-1 text-slate-300"
+                                  title={isPaidInvoice ? "Paid invoice is locked" : "Read-only invoice"}
+                                >
+                                  <Trash2 size={16} />
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveParcel(parcel)}
+                                  className="text-red-500 hover:text-red-700 hover:bg-red-50 px-2 py-1 rounded"
+                                  title="Remove from invoice"
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -976,15 +1123,25 @@ export default function InvoiceFormPage({ readOnly = false }) {
 
               {/* Action Buttons */}
               <div className="flex items-center gap-3 pt-4 border-t border-slate-200">
-                {readOnly ? (
+                {isFormReadOnly ? (
                   <>
                     <Button
                       type="button"
                       onClick={handleDownloadPDF}
+                      disabled={!invoiceRecord}
                       className="bg-[#0A2342] text-white px-6 py-2"
                     >
                       <Download size={16} className="mr-2 inline" /> Download PDF
                     </Button>
+                    {invoiceRecord && !isPaidInvoice && (
+                      <Button
+                        type="button"
+                        onClick={() => navigate(`/invoices/${id}/edit`)}
+                        className="bg-[#0A2342] text-white px-6 py-2"
+                      >
+                        Edit Invoice
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       onClick={() => navigate("/invoices")}

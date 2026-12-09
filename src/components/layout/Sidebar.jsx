@@ -17,7 +17,13 @@ const ICONS = {
 };
 
 export default function Sidebar({ page, setPage, open, setOpen, collapsed, setCollapsed }) {
-  const { settings, userRole, setUserRole, shipments = [], invoices = [], signupRequests = [] } = useContext(AppContext);
+  const {
+    settings,
+    userRole,
+    shipments = [],
+    invoices = [],
+    signupRequests = [],
+  } = useContext(AppContext);
   const { language, toggleLanguage, t } = useLanguage();
 
   // Alert counts for nav badges

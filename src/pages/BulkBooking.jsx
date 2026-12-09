@@ -5,6 +5,7 @@ import Button from "../components/ui/Button";
 import { AppContext } from "../context/AppContext";
 import { exportToCSV, generateAWB, generateLoadSheet, generateBarcodeSheet } from "../lib/pdfGenerator";
 import { parseBulkShipmentCSV } from "../lib/bulkCsv";
+import * as XLSX from "xlsx";
 
 const SAMPLE_CSV = `Receiver Name,Receiver Phone,City,Address,Area,Weight (kg),Pieces,COD Amount,Service Type,Shopify Order ID`;
 
@@ -59,18 +60,33 @@ export default function BulkBooking({ go }) {
 
   const handleFileUpload = (file) => {
     if (!file) return;
-    if (!file.name.endsWith(".csv")) {
-      alert("Please upload a CSV file.");
+    const fileName = file.name.toLowerCase();
+    const isCsv = fileName.endsWith(".csv");
+    const isExcel = fileName.endsWith(".xlsx") || fileName.endsWith(".xls");
+    if (!isCsv && !isExcel) {
+      alert("Please upload a CSV or Excel file.");
       return;
     }
     const reader = new FileReader();
     reader.onload = (e) => {
-      const text = e.target.result;
-      setCsvText(text);
-      handleParse(text);
+      if (isCsv) {
+        const text = e.target.result;
+        setCsvText(text);
+        handleParse(text);
+      } else {
+        const workbook = XLSX.read(e.target.result, { type: "array" });
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        const text = XLSX.utils.sheet_to_csv(sheet);
+        setCsvText(text);
+        handleParse(text);
+      }
       setSelectedFile(file);
     };
-    reader.readAsText(file);
+    if (isCsv) {
+      reader.readAsText(file);
+    } else {
+      reader.readAsArrayBuffer(file);
+    }
   };
 
   const handleDragOver = (e) => {
@@ -174,7 +190,7 @@ export default function BulkBooking({ go }) {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".csv"
+                accept=".csv,.xlsx,.xls"
                 onChange={handleFileInputChange}
                 className="hidden"
               />

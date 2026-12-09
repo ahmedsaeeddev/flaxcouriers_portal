@@ -45,6 +45,7 @@ import SupportTickets from "./pages/SupportTickets";
 import SettingsPage from "./pages/SettingsPage";
 import ProfilePage from "./pages/ProfilePage";
 import CommandPalette from "./components/CommandPalette";
+import GlobalToaster from "./components/GlobalToaster";
 import AreaPage from "./pages/AreaPage";
 import ReasonsPage from "./pages/ReasonsPage";
 import { BRAND_LOGO_URL, PAGE_TITLES } from "./lib/constants";
@@ -62,7 +63,7 @@ const PAGE_PATHS = {
   "delivery-status": "/delivery-status",
   track: "/track",
   pickups: "/pickups",
-  customers: "/customers",
+  customers: "/shipper",
   "signup-requests": "/signup-requests",
   cod: "/cod",
   invoices: "/invoices",
@@ -209,6 +210,8 @@ export default function App() {
   if (!authChecked) return <LoadingScreen logoUrl={settings?.logoUrl || BRAND_LOGO_URL} />;
 
   return (
+    <>
+    <GlobalToaster />
     <Routes>
       <Route
         path="/login"
@@ -270,9 +273,10 @@ export default function App() {
             element={userRole === "admin" ? <DeliveryStatusPage /> : <Navigate to="/shipments" replace />}
           />
           <Route
-            path="customers"
-            element={userRole === "admin" ? <CustomersPage go={go} /> : <Navigate to="/shipments" replace />}
+            path="shipper"
+            element={userRole === "admin" ? <CustomersPage /> : <Navigate to="/shipments" replace />}
           />
+          <Route path="customers" element={<Navigate to="/shipper" replace />} />
           <Route
             path="signup-requests"
             element={userRole === "admin" ? <SignupRequestsPage /> : <Navigate to="/shipments" replace />}
@@ -323,5 +327,6 @@ export default function App() {
       </Route>
       <Route path="*" element={<Navigate to={authed ? "/dashboard" : "/"} replace />} />
     </Routes>
+    </>
   );
 }

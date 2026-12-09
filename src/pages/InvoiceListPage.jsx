@@ -5,12 +5,17 @@ import { AppContext } from "../context/AppContext";
 import {
   formatPKR,
   formatInvoiceDate,
+  getInvoiceDailyOverview,
   resolveInvoiceParcels,
   findInvoiceCustomer,
 } from "../lib/invoiceCalculations";
 import { generateInvoicePDF, generateCustomerInvoicePDF } from "../lib/pdfGenerator";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
+
+const isInvoicePaid = (invoice) =>
+  [invoice?.paymentStatus, invoice?.status]
+    .some((status) => String(status || "").trim().toLowerCase() === "paid");
 
 export default function InvoiceListPage() {
   const { invoices, customers, shipments, invoiceParcels, settings, updateInvoicePaymentStatus, bulkInvoiceAction, userRole } = useContext(AppContext);
@@ -184,7 +189,8 @@ export default function InvoiceListPage() {
           inv,
           parcels,
           findInvoiceCustomer(inv, customers),
-          settings
+          settings,
+          getInvoiceDailyOverview(inv, shipments, customers)
         );
       } else {
         await generateInvoicePDF(inv, settings, parcels);
@@ -468,10 +474,16 @@ export default function InvoiceListPage() {
                     </td>
                     <td className="py-3 px-2">
                       <button
+                        disabled={isInvoicePaid(inv)}
                         onClick={() => navigate(`/invoices/${inv._docId || inv.id}/edit`)}
-                        className="text-blue-600 hover:underline"
+                        className={`${
+                          isInvoicePaid(inv)
+                            ? "cursor-not-allowed text-slate-400"
+                            : "text-blue-600 hover:underline"
+                        }`}
+                        title={isInvoicePaid(inv) ? "Paid invoices cannot be edited" : "Edit invoice"}
                       >
-                        Edit {inv.invoiceNo}
+                        {isInvoicePaid(inv) ? "Locked (Paid)" : `Edit ${inv.invoiceNo}`}
                       </button>
                     </td>
                     <td className="py-3 px-2">

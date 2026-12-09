@@ -804,7 +804,7 @@ export async function generateLoadSheet(shipments = [], settings = {}) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 3. INVOICE PDF
 // ─────────────────────────────────────────────────────────────────────────────
-export async function generateCustomerInvoicePDF(invoice = {}, parcels = [], customer = null, settings = {}) {
+export async function generateCustomerInvoicePDF(invoice = {}, parcels = [], customer = null, settings = {}, dailyOverview = null) {
   const companyName = settings.companyName || "Flax Couriers";
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -979,6 +979,133 @@ export async function generateCustomerInvoicePDF(invoice = {}, parcels = [], cus
     doc.text(noteLines.slice(0, 6), left, y + 5);
   }
 
+  if (dailyOverview) {
+    const dailyParcels = dailyOverview.parcels || [];
+    const deliveredParcels = dailyParcels.filter(
+      (parcel) => String(parcel.status || "").trim().toLowerCase() === "delivered"
+    );
+    const dailyCod = dailyParcels.reduce(
+      (total, parcel) => total + parseMoney(parcel.codAmount ?? parcel.cod),
+      0
+    );
+    const deliveredCod = deliveredParcels.reduce(
+      (total, parcel) => total + parseMoney(parcel.codAmount ?? parcel.cod),
+      0
+    );
+    const dailyDelivery = dailyParcels.reduce(
+      (total, parcel) => total + parseMoney(parcel.deliveryCharges ?? parcel.deliveryCharge),
+      0
+    );
+    const statusCounts = dailyParcels.reduce((counts, parcel) => {
+      const status = String(parcel.status || "Unknown").trim() || "Unknown";
+      counts[status] = (counts[status] || 0) + 1;
+      return counts;
+    }, {});
+    const statusSummary = Object.entries(statusCounts)
+      .sort(([statusA], [statusB]) => statusA.localeCompare(statusB))
+      .map(([status, count]) => `${status}: ${count}`);
+    const range = [dailyOverview.fromDate, dailyOverview.toDate]
+      .filter(Boolean)
+      .map(formatInvoiceDate)
+      .join(" - ");
+
+    doc.addPage();
+    let overviewY = 18;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(14);
+    doc.setTextColor(10, 35, 66);
+    doc.text("DAILY SHIPMENT OVERVIEW", left, overviewY);
+    overviewY += 7;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(90, 100, 112);
+    doc.text(`Date range: ${range || "Not specified"}`, left, overviewY);
+    overviewY += 8;
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(35, 45, 58);
+    doc.text(
+      `Total parcels: ${dailyParcels.length}   Delivered: ${deliveredParcels.length}   Other statuses: ${dailyParcels.length - deliveredParcels.length}`,
+      left,
+      overviewY
+    );
+    overviewY += 6;
+    doc.setFont("helvetica", "normal");
+    doc.text(
+      `Total COD: ${money(dailyCod)}   Delivered COD: ${money(deliveredCod)}   Delivery charges: ${money(dailyDelivery)}`,
+      left,
+      overviewY
+    );
+    overviewY += 7;
+
+    if (statusSummary.length > 0) {
+      doc.setFont("helvetica", "bold");
+      doc.text("Status breakdown:", left, overviewY);
+      overviewY += 4;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.5);
+      const breakdownLines = doc.splitTextToSize(statusSummary.join("  |  "), right - left);
+      breakdownLines.forEach((line) => {
+        if (overviewY > pageHeight - 14) {
+          doc.addPage();
+          overviewY = 16;
+        }
+        doc.text(line, left, overviewY);
+        overviewY += 4;
+      });
+      overviewY += 3;
+    }
+
+    const drawDailyHeader = () => {
+      doc.setFillColor(10, 35, 66);
+      doc.rect(left, overviewY, right - left, 7, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(6.5);
+      doc.setTextColor(255, 255, 255);
+      doc.text("#", left + 2, overviewY + 4.8);
+      doc.text("CN", 22, overviewY + 4.8);
+      doc.text("Receiver", 48, overviewY + 4.8);
+      doc.text("Phone", 80, overviewY + 4.8);
+      doc.text("City", 105, overviewY + 4.8);
+      doc.text("Status", 125, overviewY + 4.8);
+      doc.text("Pcs/Wt", 151, overviewY + 4.8);
+      doc.text("COD", 175, overviewY + 4.8, { align: "right" });
+      doc.text("Delivery", right - 2, overviewY + 4.8, { align: "right" });
+      overviewY += 7;
+    };
+
+    if (overviewY > pageHeight - 18) {
+      doc.addPage();
+      overviewY = 16;
+    }
+    drawDailyHeader();
+    dailyParcels.forEach((parcel, index) => {
+      if (overviewY > pageHeight - 12) {
+        doc.addPage();
+        overviewY = 16;
+        drawDailyHeader();
+      }
+
+      const piecesAndWeight = [parcel.pieces, parcel.weight]
+        .filter((value) => value !== undefined && value !== null && value !== "")
+        .join("/");
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.5);
+      doc.setTextColor(35, 45, 58);
+      doc.text(String(index + 1), left + 2, overviewY + 4.5);
+      doc.text(String(parcel.trackingNo || parcel.id || parcel._docId || "-").slice(0, 16), 22, overviewY + 4.5);
+      doc.text(String(parcel.receiverName || parcel.cust || parcel.recipient || parcel.consignee || "-").slice(0, 19), 48, overviewY + 4.5);
+      doc.text(String(parcel.receiverPhone || "-").slice(0, 14), 80, overviewY + 4.5);
+      doc.text(String(parcel.city || "-").slice(0, 11), 105, overviewY + 4.5);
+      doc.text(String(parcel.status || "Unknown").slice(0, 15), 125, overviewY + 4.5);
+      doc.text(piecesAndWeight.slice(0, 9) || "-", 151, overviewY + 4.5);
+      doc.text(money(parcel.codAmount ?? parcel.cod), 175, overviewY + 4.5, { align: "right" });
+      doc.text(money(parcel.deliveryCharges ?? parcel.deliveryCharge), right - 2, overviewY + 4.5, { align: "right" });
+      overviewY += 6;
+    });
+  }
+
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
   doc.setTextColor(110, 120, 132);
@@ -1088,10 +1215,29 @@ export async function generateShipmentInvoicePDF(invoiceRequest, settings = {}) 
   const invoiceDate = new Date(`${date}T00:00:00`).toLocaleDateString();
   const invoiceNumber = `INV-${String(date).replace(/-/g, "")}-${shipperAccount || "SHIPPER"}`;
   const statusCounts = shipments.reduce((counts, shipment) => {
-    const status = String(shipment.status || "Unknown").trim();
+    const status = String(shipment.status || "Unknown").trim() || "Unknown";
     counts[status] = (counts[status] || 0) + 1;
     return counts;
   }, {});
+  const deliveredShipments = shipments.filter(
+    (shipment) => String(shipment.status || "").trim().toLowerCase() === "delivered"
+  );
+  const totalCod = shipments.reduce(
+    (total, shipment) => total + parseMoney(shipment.codAmount ?? shipment.cod),
+    0
+  );
+  const deliveredCod = deliveredShipments.reduce(
+    (total, shipment) => total + parseMoney(shipment.codAmount ?? shipment.cod),
+    0
+  );
+  const totalDelivery = shipments.reduce(
+    (total, shipment) => total + parseMoney(shipment.deliveryCharges ?? shipment.deliveryCharge),
+    0
+  );
+  const money = (value) => `Rs ${parseMoney(value).toLocaleString("en-PK", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 
   await addBrandLogo(doc, settings, companyName, 15, 10, 56, 20);
   doc.setTextColor(10, 35, 66);
@@ -1110,53 +1256,76 @@ export async function generateShipmentInvoicePDF(invoiceRequest, settings = {}) 
   doc.setFontSize(10);
   doc.setTextColor(100, 110, 122);
   doc.text(`Shipper  ${shipperName}${shipperAccount ? `  |  Account #${shipperAccount}` : ""}`, 15, 50);
-  doc.text(`Parcels  ${shipments.length}`, 15, 58);
+  doc.setFontSize(8.5);
+  doc.setTextColor(35, 45, 58);
+  doc.text(
+    `Total parcels: ${shipments.length}   Delivered: ${deliveredShipments.length}   Other statuses: ${shipments.length - deliveredShipments.length}`,
+    15,
+    59
+  );
+  doc.text(
+    `Total COD: ${money(totalCod)}   Delivered COD: ${money(deliveredCod)}   Delivery charges: ${money(totalDelivery)}`,
+    15,
+    66
+  );
 
-  let y = 71;
+  let y = 78;
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8);
   doc.setTextColor(100, 110, 122);
   doc.text("STATUS SUMMARY", 15, y);
   y += 6;
   doc.setFont("helvetica", "normal");
-  Object.entries(statusCounts).forEach(([status, count], index) => {
-    const x = 15 + (index % 4) * 45;
-    const rowY = y + Math.floor(index / 4) * 6;
+  Object.entries(statusCounts).sort(([statusA], [statusB]) => statusA.localeCompare(statusB)).forEach(([status, count], index) => {
+    const x = 15 + (index % 3) * 60;
+    const rowY = y + Math.floor(index / 3) * 6;
     doc.setTextColor(35, 45, 58);
-    doc.text(`${status}: ${count}`, x, rowY);
+    doc.text(`${status}: ${count}`.slice(0, 30), x, rowY);
   });
-  y += Math.ceil(Object.keys(statusCounts).length / 4) * 6 + 8;
+  y += Math.ceil(Object.keys(statusCounts).length / 3) * 6 + 8;
 
   const drawTableHeader = () => {
     doc.setFillColor(240, 244, 248);
     doc.rect(15, y - 5, 180, 9, "F");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
+    doc.setFontSize(6.5);
     doc.setTextColor(70, 80, 92);
-    doc.text("Tracking ID", 17, y);
-    doc.text("Consignee", 55, y);
-    doc.text("City", 105, y);
-    doc.text("Status", 132, y);
-    doc.text("COD", 178, y);
+    doc.text("#", 17, y);
+    doc.text("Tracking ID", 22, y);
+    doc.text("Consignee", 47, y);
+    doc.text("Phone", 80, y);
+    doc.text("City", 106, y);
+    doc.text("Status", 127, y);
+    doc.text("Pcs/Wt", 151, y);
+    doc.text("COD", 175, y, { align: "right" });
+    doc.text("Delivery", 194, y, { align: "right" });
     doc.setFont("helvetica", "normal");
-    y += 9;
+    y += 7;
   };
 
   drawTableHeader();
-  shipments.forEach((shipment) => {
+  shipments.forEach((shipment, index) => {
     if (y > 280) {
       doc.addPage();
       y = 20;
       drawTableHeader();
     }
 
-    doc.setFontSize(8);
-    doc.text(String(shipment.id || "-").slice(0, 20), 17, y);
-    doc.text(String(shipment.cust || "-").slice(0, 26), 55, y);
-    doc.text(String(shipment.city || "-").slice(0, 14), 105, y);
-    doc.text(String(shipment.status || "Unknown").slice(0, 22), 132, y);
-    doc.text(String(shipment.cod || "Rs 0").slice(0, 16), 178, y);
-    y += 7;
+    const piecesAndWeight = [shipment.pieces, shipment.weight]
+      .filter((value) => value !== undefined && value !== null && value !== "")
+      .join("/");
+    doc.setFontSize(6.5);
+    doc.setTextColor(35, 45, 58);
+    doc.text(String(index + 1), 17, y);
+    doc.text(String(shipment.id || shipment.trackingNo || "-").slice(0, 16), 22, y);
+    doc.text(String(shipment.receiverName || shipment.cust || "-").slice(0, 18), 47, y);
+    doc.text(String(shipment.receiverPhone || "-").slice(0, 14), 80, y);
+    doc.text(String(shipment.city || "-").slice(0, 11), 106, y);
+    doc.text(String(shipment.status || "Unknown").slice(0, 15), 127, y);
+    doc.text(piecesAndWeight.slice(0, 9) || "-", 151, y);
+    doc.text(money(shipment.codAmount ?? shipment.cod), 175, y, { align: "right" });
+    doc.text(money(shipment.deliveryCharges ?? shipment.deliveryCharge), 194, y, { align: "right" });
+    y += 6;
   });
 
   const fileShipper = String(shipperAccount || shipperName)

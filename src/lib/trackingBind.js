@@ -10,13 +10,15 @@ const ALIAS_FIELDS = [
   "trackingNo",
   "consignmentNo",
   "cn",
+  "courierTracking",
+  "courierTrackingId",
 ];
 
 export function normalizeTrackingKey(value) {
   return String(value || "").trim().replace(/^#/, "").toLowerCase();
 }
 
-const FLX_CONSIGNMENT_KEY = /^flx[a-z0-9]+$/;
+const FLX_CONSIGNMENT_KEY = /^flx[a-z0-9]+$/i;
 
 export function sanitizeExternalTrackingId(value) {
   const raw = String(value || "").trim().replace(/^#/, "");

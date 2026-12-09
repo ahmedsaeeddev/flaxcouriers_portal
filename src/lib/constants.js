@@ -79,6 +79,8 @@ export const SHIPMENT_STATUSES = [
 export const LEGACY_SHIPMENT_STATUSES = ["Pending Pickup", "Returned"];
 export const SHIPMENT_STATUS_OPTIONS = [...SHIPMENT_STATUSES, ...LEGACY_SHIPMENT_STATUSES];
 
+export const SHEET_IN_PROGRESS_STATUSES = ["Out for Delivery", "Delivery in Progress"];
+
 export const PICKUP_WAITING_STATUSES = [
   "Pending",
   "Booked",
@@ -181,6 +183,8 @@ export const DELIVERY_ASSIGNABLE_STATUSES = [
   "Call Not Answering",
   "Phone Switched Off",
   "Customer Unreachable",
+  "Customer Refused",
+  "Delivery Refused",
   "Wrong Address",
   "Incomplete Address",
   "Address Not Found",
@@ -355,15 +359,20 @@ export const parseTimelineDate = (raw) => {
 
 // Sort tracking events newest → oldest. Events with a numeric `ts` sort by it;
 // legacy events fall back to parsing their display date; unparseable/pending
-// entries are treated as oldest and sink to the bottom.
+// entries are treated as oldest and sink to the bottom. Also deduplicates
+// events by status, keeping only the most recent entry for each status.
 export const sortTimelineEvents = (events) => {
   if (!Array.isArray(events)) return [];
-  return events
-    .map((event, index) => ({
-      event,
-      index,
-      time: Number.isFinite(event?.ts) ? event.ts : parseTimelineDate(event?.d),
-    }))
+  const deduped = new Map();
+  events.forEach((event, index) => {
+    const time = Number.isFinite(event?.ts) ? event.ts : parseTimelineDate(event?.d);
+    const existing = deduped.get(event.t);
+    // Keep the event with the latest timestamp for each status
+    if (!existing || (time != null && (existing.time == null || time > existing.time))) {
+      deduped.set(event.t, { event, time, index });
+    }
+  });
+  return Array.from(deduped.values())
     .sort((a, b) => {
       const at = a.time;
       const bt = b.time;
@@ -376,16 +385,35 @@ export const sortTimelineEvents = (events) => {
     .map((item) => item.event);
 };
 
-// Prioritized shipment lookup for tracking: exact FLX or bound Shopify/API id →
-// receiver phone → partial id → consignee name. Returns null when nothing matches.
+// Prioritized shipment lookup for tracking: exact FLX ID → externalRef (Courier Tracking ID) →
+// Shopify IDs → receiver phone → partial ID match → consignee name. Returns null when nothing matches.
 export const findShipmentByQuery = (shipments, query) => {
   const list = Array.isArray(shipments) ? shipments : [];
-  const q = normalizeTrackingKey(query);
+  const q = String(query || "").trim();
   if (!q) return null;
+  const qLower = q.toLowerCase();
 
-  const exact = findShipmentByTrackingId(list, q);
-  if (exact) return exact;
+  // 1. Exact FLX ID match (case-insensitive)
+  const byId = list.find((s) => String(s.id || "").toLowerCase() === qLower);
+  if (byId) return byId;
 
+  // 2. ExternalRef (Courier Tracking ID) match
+  const byExternalRef = list.find((s) => String(s.externalRef || "").toLowerCase() === qLower);
+  if (byExternalRef) return byExternalRef;
+
+  // 3. Shopify tracking ID match
+  const byShopifyId = list.find((s) => String(s.shopifyTrackingId || "").toLowerCase() === qLower);
+  if (byShopifyId) return byShopifyId;
+
+  // 4. Shopify order ID match
+  const byOrderId = list.find((s) => String(s.orderId || "").toLowerCase() === qLower);
+  if (byOrderId) return byOrderId;
+
+  // 5. API tracking number match
+  const byApiTracking = list.find((s) => String(s.apiTrackingNo || "").toLowerCase() === qLower);
+  if (byApiTracking) return byApiTracking;
+
+  // 6. Phone number match (7+ digits)
   const digits = q.replace(/\D/g, "");
   if (digits.length >= 7) {
     const byPhone = list.find((s) =>
@@ -394,12 +422,27 @@ export const findShipmentByQuery = (shipments, query) => {
     if (byPhone) return byPhone;
   }
 
+  // 7. Partial ID match (3+ chars) - searches in FLX ID and all aliases
   if (q.length >= 3) {
-    const partial = list.find((s) => shipmentMatchesTracking(s, q));
+    const partial = list.find((s) => {
+      const id = String(s.id || "").toLowerCase();
+      if (id.includes(qLower)) return true;
+      // Check aliases
+      const aliases = [
+        s.externalRef,
+        s.shopifyTrackingId,
+        s.shopifyId,
+        s.orderId,
+        s.apiTrackingNo,
+        ...(s.trackingAliases || []),
+      ];
+      return aliases.some((a) => a && String(a).toLowerCase().includes(qLower));
+    });
     if (partial) return partial;
   }
 
-  return list.find((s) => String(s.cust || "").toLowerCase().includes(q)) || null;
+  // 8. Consignee name match
+  return list.find((s) => String(s.cust || "").toLowerCase().includes(qLower)) || null;
 };
 
 export const statusStyle = (status) => {

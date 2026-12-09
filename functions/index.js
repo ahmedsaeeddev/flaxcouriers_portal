@@ -1,11 +1,17 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret, defineString } = require("firebase-functions/params");
+const admin = require("firebase-admin");
 
+admin.initializeApp();
 const courierApiKey = defineSecret("COURIER_API_KEY");
 const courierApiBaseUrl = defineString("COURIER_API_BASE_URL");
 const courierAdminEmails = defineString("COURIER_ADMIN_EMAILS", {
   default: "ops@flaxcouriers.com,admin@flaxcouriers.com",
 });
+const firebaseWebApiKey = defineString("FIREBASE_WEB_API_KEY", {
+  default: "AIzaSyDtG_9tMZRmkt-PoPpTEyTDTUSTSdT6wmo",
+});
+const adminEmails = new Set(["ops@flaxcouriers.com", "admin@flaxcouriers.com"]);
 
 function requireText(value, field) {
   if (typeof value !== "string" || !value.trim()) {
@@ -19,6 +25,62 @@ function apiKeySegment() {
   if (!key) throw new HttpsError("failed-precondition", "Courier API key is not configured.");
   return encodeURIComponent(key);
 }
+
+exports.loginShipperByAccount = onCall(async (request) => {
+  const accountNumber = requireText(request.data?.accountNumber, "accountNumber");
+  const password = requireText(request.data?.password, "password");
+  if (!/^\d{3,12}$/.test(accountNumber)) {
+    throw new HttpsError("unauthenticated", "Invalid account number or password.");
+  }
+
+  const matches = await admin.firestore()
+    .collection("customers")
+    .where("accNum", "==", accountNumber)
+    .limit(2)
+    .get();
+  if (matches.size !== 1) {
+    throw new HttpsError("unauthenticated", "Invalid account number or password.");
+  }
+
+  const customer = matches.docs[0].data();
+  const email = String(customer.email || "").trim().toLowerCase();
+  const isShipper = customer.type === "shipper" || customer.role === "client" ||
+    customer.role === "shipper" || Boolean(customer.accNum);
+  if (!isShipper || !email || adminEmails.has(email)) {
+    throw new HttpsError("unauthenticated", "Invalid account number or password.");
+  }
+  if (String(customer.status || "active").toLowerCase() !== "active") {
+    throw new HttpsError("unauthenticated", "Invalid account number or password.");
+  }
+
+  let user;
+  try {
+    user = await admin.auth().getUserByEmail(email);
+    const response = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(firebaseWebApiKey.value())}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password, returnSecureToken: true }),
+      }
+    );
+    if (!response.ok) {
+      throw new HttpsError("unauthenticated", "Invalid account number or password.");
+    }
+    const authResult = await response.json();
+    if (authResult.localId !== user.uid) {
+      throw new HttpsError("unauthenticated", "Invalid account number or password.");
+    }
+    const token = await admin.auth().createCustomToken(user.uid);
+    return { token };
+  } catch (error) {
+    if (error instanceof HttpsError) throw error;
+    if (error.code === "auth/user-not-found") {
+      throw new HttpsError("unauthenticated", "Invalid account number or password.");
+    }
+    throw new HttpsError("unavailable", "Could not verify shipper credentials.");
+  }
+});
 
 function getProviderRequest(action, input) {
   const key = () => apiKeySegment();

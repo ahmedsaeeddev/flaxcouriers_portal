@@ -1,205 +1,255 @@
 import React, { useContext } from "react";
 import { Link } from "react-router-dom";
+import { motion, useReducedMotion } from "framer-motion";
 import {
-  Zap, Truck, Banknote, Undo2, Code2, BarChart3, CheckCircle2,
-  ArrowRight, MapPin, Clock, ShieldCheck,
+  ArrowRight, Banknote, BarChart3, Check, Code2, MapPin, Package,
+  RotateCcw, ShieldCheck, Truck, Zap,
 } from "lucide-react";
 import { AppContext } from "../../context/AppContext";
+import SeoHead from "../../components/website/SeoHead";
+import {
+  Eyebrow, PrimaryLink, Reveal, ScrollParallax, StaggerGroup, StaggerItem, TiltCard,
+} from "../../components/website/SiteUi";
 
 const SERVICES = [
   {
     icon: Zap,
-    color: "#F4C430",
-    title: "Express Overnight",
-    tag: "Most Popular",
-    desc: "Book today, delivered tomorrow. Our express network covers 50+ cities with end-to-end tracking and POD.",
-    features: ["Next-day delivery", "Live tracking", "Proof of delivery", "SMS/WhatsApp updates"],
-  },
-  {
-    icon: Truck,
-    color: "#0A2342",
-    title: "Cargo & Overland Logistics",
-    tag: "Heavy & Bulky",
-    desc: "Safe transport for heavy shipments, furniture, and commercial cargo via our dedicated overland fleet.",
-    features: ["Weight-based pricing", "Fragile handling", "Multi-piece shipments", "Intercity coverage"],
+    title: "Parcel delivery",
+    description: "Send customer orders and business parcels. Shipment details and status stay available through your account tools.",
+    features: ["Bookings", "Tracking status", "Delivery history"],
   },
   {
     icon: Banknote,
-    color: "#16a34a",
-    title: "COD Collection",
-    tag: "For E-commerce",
-    desc: "Collect cash on delivery with guaranteed daily reconciliation and fast settlements to your account.",
-    features: ["Secure cash handling", "Daily COD reports", "Fast settlements", "Dispute support"],
+    title: "Cash on delivery",
+    description: "Give customers a COD option and manage related collection and settlement records with your shipper account.",
+    features: ["COD shipment details", "Account records", "Settlement visibility"],
   },
   {
-    icon: Undo2,
-    color: "#dc2626",
-    title: "Return & Reverse Logistics",
-    tag: "RTO Management",
-    desc: "Failed deliveries returned to origin or directly to the shipper — with full status tracking.",
-    features: ["Return sheets", "RTO tracking", "Exchange handling", "Branch returns"],
+    icon: RotateCcw,
+    title: "Returns & reverse logistics",
+    description: "Keep returned shipments organized alongside your outgoing orders, with status history to refer back to.",
+    features: ["Return status", "Shipment history", "Return coordination"],
+  },
+  {
+    icon: Truck,
+    title: "Cargo & overland",
+    description: "For larger or heavier consignments, talk to the team about transport options and handling requirements.",
+    features: ["Intercity requests", "Shipment planning", "Service guidance"],
   },
   {
     icon: Code2,
-    color: "#7c3aed",
-    title: "API Integration",
-    tag: "For Platforms",
-    desc: "Plug parcel booking, tracking and webhooks directly into your store or ERP system.",
-    features: ["REST API", "Webhook notifications", "Bulk booking", "Sandbox environment"],
+    title: "API & platform options",
+    description: "Discuss connecting shipping workflows to your store or business systems with the team.",
+    features: ["Integration discussion", "Booking workflows", "Technical assistance"],
   },
   {
     icon: BarChart3,
-    color: "#0891b2",
-    title: "Reports & Settlements",
-    tag: "Business Intelligence",
-    desc: "Invoices, COD settlement reports, delivery performance analytics and activity logs in one place.",
-    features: ["Settlement invoices", "Status-wise reports", "Delivery attempt analytics", "Export-ready data"],
+    title: "Reports & shipment records",
+    description: "Use portal records to review shipment details, account activity, and relevant COD information.",
+    features: ["Shipment lists", "Account reports", "COD records"],
   },
 ];
 
-const COVERAGE = ["Karachi", "Lahore", "Islamabad", "Faisalabad", "Rawalpindi", "Multan", "Peshawar", "Quetta", "Sialkot", "Gujranwala", "Hyderabad", "Sukkur"];
+const CITIES = ["Karachi", "Lahore", "Islamabad", "Faisalabad", "Rawalpindi", "Multan", "Peshawar", "Quetta", "Sialkot", "Gujranwala", "Hyderabad", "Sukkur"];
+
+function getRateRows(rates) {
+  const rows = [
+    ["Express Overnight — Karachi", rates.expressOvernightKarachi, "currency"],
+    ["Express Overnight — Outstation", rates.expressOvernightOutCity, "currency"],
+    ["Express Detain — Karachi", rates.expressDetainKarachi, "currency"],
+    ["Express Detain — Outstation", rates.expressDetainOutCity, "currency"],
+    ["Logistics Overland — Karachi", rates.logisticsOverlandKarachi, "currency"],
+    ["Logistics Overland — Outstation", rates.logisticsOverlandOutCity, "currency"],
+    ["Weight surcharge (per kg)", rates.weightPerKgSurcharge, "currency"],
+  ].filter(([, value]) => value != null && value !== "");
+
+  if (rates.codFeePercent != null && rates.codFeePercent !== "") {
+    rows.push(["COD fee", `${rates.codFeePercent}% (minimum Rs ${rates.codFeeMin || 0})`, "text"]);
+  }
+  return rows;
+}
+
+function RouteSketch({ reduceMotion }) {
+  return (
+    <div className="relative overflow-hidden rounded-[1.75rem] bg-[#102642] p-5 text-white sm:p-7">
+      <div className="absolute -right-20 -top-20 h-56 w-56 rounded-full bg-amber-300/10 blur-3xl" />
+      <p className="relative text-[10px] font-bold uppercase tracking-[0.18em] text-amber-300">Planning a delivery</p>
+      <h2 className="relative mt-3 max-w-sm font-display text-2xl font-bold leading-tight">Start with the route and the parcel.</h2>
+      <svg viewBox="0 0 460 185" className="relative mt-5 w-full" aria-label="Illustrative delivery route">
+        <motion.path
+          d="M25 140 C108 142 86 55 175 66 S273 146 335 101 S385 38 438 40"
+          fill="none"
+          stroke="rgba(255,255,255,.25)"
+          strokeWidth="2"
+          strokeDasharray="3 9"
+        />
+        <motion.path
+          d="M25 140 C108 142 86 55 175 66 S273 146 335 101 S385 38 438 40"
+          fill="none"
+          stroke="#F4C430"
+          strokeWidth="3"
+          strokeLinecap="round"
+          initial={reduceMotion ? false : { pathLength: 0 }}
+          whileInView={{ pathLength: 1 }}
+          viewport={{ once: true }}
+          transition={reduceMotion ? { duration: 0 } : { duration: 1.4, ease: "easeInOut" }}
+        />
+        <circle cx="25" cy="140" r="7" fill="#F4C430" />
+        <motion.circle
+          cx="438"
+          cy="40"
+          r="7"
+          fill="white"
+          animate={reduceMotion ? undefined : { r: [6, 9, 6] }}
+          transition={{ duration: 2, repeat: Infinity }}
+        />
+        <text x="17" y="169" fill="rgba(255,255,255,.68)" fontSize="11">Pickup</text>
+        <text x="403" y="22" fill="rgba(255,255,255,.68)" fontSize="11">Delivery</text>
+      </svg>
+      <p className="relative mt-1 text-[10px] uppercase tracking-[0.12em] text-white/40">Illustrative route only</p>
+    </div>
+  );
+}
 
 export default function ServicesPage() {
   const { settings } = useContext(AppContext) || {};
-  const NAVY = settings?.primaryColor || "#0A2342";
-  const YELLOW = settings?.accentColor || "#F4C430";
+  const reduceMotion = useReducedMotion();
   const rates = settings?.rates || {};
-
-  const rateRows = [
-    ["Express Overnight — Karachi", rates.expressOvernightKarachi],
-    ["Express Overnight — Outstation", rates.expressOvernightOutCity],
-    ["Express Detain — Karachi", rates.expressDetainKarachi],
-    ["Express Detain — Outstation", rates.expressDetainOutCity],
-    ["Logistics Overland — Karachi", rates.logisticsOverlandKarachi],
-    ["Logistics Overland — Outstation", rates.logisticsOverlandOutCity],
-    ["Weight surcharge (per kg)", rates.weightPerKgSurcharge],
-    ["COD fee", rates.codFeePercent != null ? `${rates.codFeePercent}% (min Rs ${rates.codFeeMin || 0})` : null],
-  ].filter(([, v]) => v != null && v !== "");
+  const rateRows = getRateRows(rates);
 
   return (
-    <div>
-      {/* Hero */}
-      <section className="py-20 text-white" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, #123566 60%, #081b36 100%)` }}>
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <span className="text-[11px] font-bold uppercase tracking-[0.25em]" style={{ color: YELLOW }}>Our Services</span>
-          <h1 className="mt-4 max-w-3xl font-display text-4xl font-extrabold leading-tight sm:text-5xl">
-            Every delivery need, <span style={{ color: YELLOW }}>one courier partner</span>
-          </h1>
-          <p className="mt-5 max-w-2xl text-[15px] leading-relaxed text-white/65">
-            From documents to diesel generators — we move it safely, track it live, and settle your COD on time.
-          </p>
+    <div className="overflow-hidden">
+      <SeoHead
+        title="Courier, COD & Logistics Services"
+        description="Explore Flax Couriers' parcel delivery, cash-on-delivery, returns, cargo, integration, and shipment reporting services for businesses in Pakistan."
+      />
+
+      <section className="bg-[#f3f0e9]">
+        <div className="mx-auto grid max-w-7xl items-end gap-8 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[1fr_auto] lg:px-8 lg:py-24">
+          <Reveal>
+            <Eyebrow>Services</Eyebrow>
+            <h1 className="mt-5 max-w-4xl font-display text-4xl font-bold leading-[1.05] tracking-[-0.04em] text-[#102642] sm:text-5xl lg:text-6xl">
+              Parcels, COD, returns.<br /><span className="text-[#bc8500]">The parts of shipping, covered.</span>
+            </h1>
+            <p className="mt-6 max-w-2xl text-base leading-7 text-slate-600">
+              A set of courier services and account tools for businesses sending orders to customers. Tell us what you ship and we’ll help confirm what fits.
+            </p>
+          </Reveal>
+          <motion.div
+            initial={reduceMotion ? false : { opacity: 0, x: 20, rotate: 6 }}
+            whileInView={{ opacity: 1, x: 0, rotate: 0 }}
+            viewport={{ once: true }}
+            transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 80, damping: 16 }}
+            className="hidden h-24 w-24 place-items-center rounded-full border border-[#102642]/15 text-[#102642] lg:grid"
+          >
+            <motion.div animate={reduceMotion ? undefined : { rotate: 360 }} transition={{ duration: 28, repeat: Infinity, ease: "linear" }}>
+              <Package size={31} strokeWidth={1.3} />
+            </motion.div>
+          </motion.div>
         </div>
       </section>
 
-      {/* Service cards */}
-      <section className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {SERVICES.map((s) => (
-            <div key={s.title} className="glass flex flex-col rounded-3xl p-6 transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl">
-              <div className="flex items-center justify-between">
-                <span className="flex h-12 w-12 items-center justify-center rounded-2xl text-white shadow-lg" style={{ background: s.color }}>
-                  <s.icon size={22} />
-                </span>
-                <span className="rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white" style={{ background: s.color }}>
-                  {s.tag}
-                </span>
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
+        <div className="grid gap-12 lg:grid-cols-[1.25fr_0.75fr]">
+          <div>
+            <Reveal>
+              <Eyebrow>Choose what you need</Eyebrow>
+              <h2 className="mt-4 max-w-xl font-display text-3xl font-bold leading-tight tracking-tight text-[#102642] sm:text-4xl">Every shipment has its own requirements.</h2>
+              <p className="mt-4 max-w-xl text-sm leading-6 text-slate-600">Availability and terms depend on the route and account. These are the services you can ask our team about.</p>
+            </Reveal>
+            <StaggerGroup className="mt-8 divide-y divide-[#102642]/10 border-y border-[#102642]/10">
+              {SERVICES.map(({ icon: Icon, title, description, features }, index) => (
+                <StaggerItem key={title}>
+                  <article className="group py-6">
+                    <div className="flex items-start gap-4 sm:gap-6">
+                      <span className="mt-1 grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#f3f0e9] text-[#102642] transition group-hover:bg-amber-300"><Icon size={18} /></span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                          <h3 className="font-display text-lg font-bold text-[#102642]">{title}</h3>
+                          <span className="font-mono text-[10px] text-slate-400">0{index + 1}</span>
+                        </div>
+                        <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">{description}</p>
+                        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+                          {features.map((feature) => <span key={feature} className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500"><Check size={12} className="text-amber-700" />{feature}</span>)}
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+                </StaggerItem>
+              ))}
+            </StaggerGroup>
+          </div>
+
+          <div className="space-y-5 lg:pt-28">
+            <ScrollParallax distance={16}>
+              <Reveal>
+                <TiltCard maxTilt={2.5}>
+                  <RouteSketch reduceMotion={reduceMotion} />
+                </TiltCard>
+              </Reveal>
+            </ScrollParallax>
+            <Reveal delay={0.1}>
+              <div className="border-l-2 border-amber-400 pl-5">
+                <h3 className="font-display text-base font-bold text-[#102642]">Not sure what to ask for?</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-600">Send your pickup and delivery locations, parcel size, and timing requirements. We’ll help you check the available options.</p>
+                <Link to="/contact" className="mt-4 inline-flex items-center gap-2 text-sm font-bold text-[#102642] hover:text-amber-700">Ask about a route <ArrowRight size={14} /></Link>
               </div>
-              <h2 className="mt-5 font-display text-[17px] font-bold text-[#0A2342]">{s.title}</h2>
-              <p className="mt-2 flex-1 text-[13px] leading-relaxed text-slate-500">{s.desc}</p>
-              <ul className="mt-4 space-y-2">
-                {s.features.map((f) => (
-                  <li key={f} className="flex items-center gap-2 text-[12.5px] text-slate-600">
-                    <CheckCircle2 size={14} style={{ color: NAVY }} /> {f}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+            </Reveal>
+          </div>
         </div>
       </section>
 
-      {/* Rate card */}
       {rateRows.length > 0 && (
-        <section className="py-16" style={{ background: `linear-gradient(180deg, #F1F4F9 0%, #E9EEF6 100%)` }}>
-          <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
-            <div className="glass rounded-[28px] p-8 sm:p-10">
-              <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 items-center justify-center rounded-2xl text-white" style={{ background: NAVY }}>
-                  <Banknote size={20} />
-                </span>
-                <div>
-                  <h2 className="font-display text-xl font-extrabold text-[#0A2342]">Rate Card</h2>
-                  <p className="text-[12px] text-slate-500">Starting rates — final pricing depends on weight, pieces &amp; service type.</p>
-                </div>
-              </div>
-              <div className="mt-6 divide-y divide-slate-100">
-                {rateRows.map(([label, value]) => (
-                  <div key={label} className="flex items-center justify-between py-3 text-sm">
+        <section className="bg-[#f3f0e9]">
+          <div className="mx-auto grid max-w-7xl gap-10 px-4 py-16 sm:px-6 lg:grid-cols-[0.7fr_1.3fr] lg:px-8 lg:py-20">
+            <Reveal>
+              <Eyebrow>Pricing information</Eyebrow>
+              <h2 className="mt-4 font-display text-3xl font-bold leading-tight text-[#102642]">Rates to start the conversation.</h2>
+              <p className="mt-4 text-sm leading-6 text-slate-600">Confirm current pricing, surcharges, and service availability with our team before booking.</p>
+              <Link to="/contact" className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-[#102642] hover:text-amber-700">Request a quote <ArrowRight size={14} /></Link>
+            </Reveal>
+            <Reveal delay={0.1}>
+              <div className="border-y border-[#102642]/15">
+                {rateRows.map(([label, value, format], index) => (
+                  <motion.div
+                    key={label}
+                    initial={reduceMotion ? false : { opacity: 0, x: 16 }}
+                    whileInView={{ opacity: 1, x: 0 }}
+                    viewport={{ once: true }}
+                    transition={{ delay: reduceMotion ? 0 : index * 0.06, type: "spring", stiffness: 90, damping: 18 }}
+                    className="flex flex-wrap items-center justify-between gap-3 border-b border-[#102642]/10 py-4 text-sm last:border-0"
+                  >
                     <span className="text-slate-600">{label}</span>
-                    <span className="font-bold tabular-nums text-[#0A2342]">Rs {Number(value).toLocaleString()}</span>
-                  </div>
+                    <span className="font-bold tabular-nums text-[#102642]">{format === "currency" ? `Rs ${Number(value).toLocaleString()}` : value}</span>
+                  </motion.div>
                 ))}
               </div>
-              <Link
-                to="/contact"
-                className="mt-6 inline-flex items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-bold text-white transition hover:brightness-105"
-                style={{ background: NAVY }}
-              >
-                Get a Custom Quote <ArrowRight size={14} />
-              </Link>
-            </div>
+            </Reveal>
           </div>
         </section>
       )}
 
-      {/* Coverage */}
-      <section className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
-        <div className="grid items-center gap-10 lg:grid-cols-2">
-          <div>
-            <span className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0A2342]" style={{ background: YELLOW }}>
-              <MapPin size={12} /> Coverage
-            </span>
-            <h2 className="mt-4 font-display text-3xl font-extrabold text-[#0A2342]">Pan-Pakistan Delivery Network</h2>
-            <p className="mt-4 text-sm leading-relaxed text-slate-500">
-              Our hub-and-spoke network connects major metros with hundreds of delivery routes.
-              Same-day pickup available in Karachi, Lahore and Islamabad.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-2">
-              {COVERAGE.map((city) => (
-                <span key={city} className="rounded-xl bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-600 ring-1 ring-slate-200/70">{city}</span>
-              ))}
-              <span className="rounded-xl px-3 py-1.5 text-[12px] font-bold" style={{ background: `${NAVY}12`, color: NAVY }}>+38 more</span>
-            </div>
-          </div>
-          <div className="glass grid grid-cols-2 gap-4 rounded-3xl p-6">
-            {[
-              { icon: Clock, title: "Same-Day Pickup", desc: "Metro areas before cutoff" },
-              { icon: ShieldCheck, title: "Insured Cargo", desc: "Optional shipment cover" },
-              { icon: MapPin, title: "Branch Network", desc: "Pickup & return points" },
-              { icon: CheckCircle2, title: "POD Required", desc: "Signature on every delivery" },
-            ].map((f) => (
-              <div key={f.title} className="rounded-2xl bg-white/70 p-4 ring-1 ring-slate-200/50">
-                <f.icon size={20} style={{ color: NAVY }} />
-                <p className="mt-2 text-[13px] font-bold text-[#0A2342]">{f.title}</p>
-                <p className="mt-0.5 text-[11.5px] text-slate-500">{f.desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
+      <section className="mx-auto grid max-w-7xl gap-10 px-4 py-20 sm:px-6 lg:grid-cols-[1fr_0.8fr] lg:items-center lg:px-8 lg:py-24">
+        <Reveal>
+          <Eyebrow>Coverage</Eyebrow>
+          <h2 className="mt-4 max-w-xl font-display text-3xl font-bold leading-tight tracking-tight text-[#102642] sm:text-4xl">Check your route before you book.</h2>
+          <p className="mt-4 max-w-xl text-sm leading-6 text-slate-600">Delivery availability and timing can vary by origin, destination, parcel type, and service. Ask us to confirm the latest options for your area.</p>
+        </Reveal>
+        <StaggerGroup className="flex flex-wrap gap-2">
+          {CITIES.map((city) => (
+            <StaggerItem key={city}>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#102642]/15 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600">
+                <MapPin size={12} className="text-amber-700" />{city}
+              </span>
+            </StaggerItem>
+          ))}
+        </StaggerGroup>
       </section>
 
-      {/* CTA */}
-      <section className="mx-auto max-w-7xl px-4 pb-20 sm:px-6 lg:px-8">
-        <div className="overflow-hidden rounded-[28px] p-10 text-center text-white sm:p-14" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, #123566 100%)` }}>
-          <h2 className="font-display text-3xl font-extrabold">Start shipping today</h2>
-          <p className="mx-auto mt-3 max-w-md text-sm text-white/60">Create a free shipper account — no setup fee, pay only for what you ship.</p>
-          <Link
-            to="/login"
-            className="mt-7 inline-flex items-center gap-2 rounded-2xl px-7 py-3.5 text-sm font-bold shadow-xl transition hover:brightness-105"
-            style={{ background: YELLOW, color: NAVY }}
-          >
-            Create Account <ArrowRight size={15} />
-          </Link>
+      <section className="bg-[#102642] text-white">
+        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-7 px-4 py-14 sm:px-6 md:flex-row md:items-center lg:px-8">
+          <div><p className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-300">Need a specific option?</p><h2 className="mt-3 font-display text-2xl font-bold sm:text-3xl">Tell us about the shipment.</h2></div>
+          <PrimaryLink to="/contact">Get in touch <ArrowRight size={16} /></PrimaryLink>
         </div>
       </section>
     </div>

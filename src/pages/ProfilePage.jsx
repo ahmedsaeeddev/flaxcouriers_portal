@@ -52,7 +52,8 @@ export default function ProfilePage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (isShipper && currentShipper?._docId) {
+    if (isShipper) {
+      if (!currentShipper?._docId) return;
       await updateCustomer(currentShipper._docId, {
         name,
         email,
@@ -98,29 +99,31 @@ export default function ProfilePage() {
             {isShipper ? (activeAccNum ? `Acc #${activeAccNum}` : "Merchant Shipper") : "Ops Admin"}
           </Badge>
         </div>
-        <Button
-          variant="outline"
-          type="button"
-          onClick={() => {
-            const input = document.createElement("input");
-            input.type = "file";
-            input.accept = "image/*";
-            input.onchange = (ev) => {
-              const file = ev.target.files[0];
-              if (file) {
-                const reader = new FileReader();
-                reader.onload = (e) => {
-                  updateProfile({ photoUrl: e.target.result });
-                };
-                reader.readAsDataURL(file);
-              }
-            };
-            input.click();
-          }}
-          className="w-full mt-2"
-        >
-          Change Photo
-        </Button>
+        {!isShipper && (
+          <Button
+            variant="outline"
+            type="button"
+            onClick={() => {
+              const input = document.createElement("input");
+              input.type = "file";
+              input.accept = "image/*";
+              input.onchange = (ev) => {
+                const file = ev.target.files[0];
+                if (file) {
+                  const reader = new FileReader();
+                  reader.onload = (e) => {
+                    updateProfile({ photoUrl: e.target.result });
+                  };
+                  reader.readAsDataURL(file);
+                }
+              };
+              input.click();
+            }}
+            className="w-full mt-2"
+          >
+            Change Photo
+          </Button>
+        )}
       </Card>
 
       <Card className="p-6 lg:col-span-2">
@@ -151,7 +154,14 @@ export default function ProfilePage() {
             </Field>
 
             <Field label="Login Email *">
-              <input required type="email" className={inputCls} value={email} onChange={(e) => setEmail(e.target.value)} />
+              <input
+                required
+                type="email"
+                className={`${inputCls} ${isShipper ? "cursor-not-allowed bg-slate-100" : ""}`}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                disabled={isShipper}
+              />
             </Field>
 
             <Field label="City *">
@@ -164,7 +174,7 @@ export default function ProfilePage() {
           </div>
 
           <div className="mt-5 pt-5 border-t border-slate-100 flex justify-end">
-            <Button type="submit" variant="navy">
+            <Button type="submit" variant="navy" disabled={isShipper && !currentShipper?._docId}>
               Save Changes
             </Button>
           </div>

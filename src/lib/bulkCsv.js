@@ -47,21 +47,23 @@ export function parseBulkShipmentCSV(text) {
     receiverPhone: ["receiverphone", "consigneephone", "shippingphone", "phone"],
     city: ["city", "shippingcity"],
     receiverAddress: ["receiveraddress", "shippingaddress", "shippingaddress1", "address1", "address"],
-    area: ["area", "shippingaddress2"],
+    area: ["area", "shippingaddress2", "locality", "sector"],
     weight: ["weightkg", "weight", "lineitemweight"],
-    pieces: ["pieces", "quantity", "lineitemquantity"],
-    codAmount: ["codamount", "cod"],
+    pieces: ["pieces", "quantity", "lineitemquantity", "qty"],
+    codAmount: ["codamount", "couriercod", "couriercodamount", "cod"],
     serviceType: ["servicetype", "service"],
     externalRef: [
+      "couriertracking",
+      "couriertrackingid",
+      "shopifytrackingid",
       "shopifyorderid",
       "shopifyid",
-      "shopifytrackingid",
       "shopifyordername",
+      "externalref",
+      "extid",
       "orderid",
       "ordernumber",
       "ordername",
-      "externalref",
-      "extid",
       "name",
       "id",
       "cn",
@@ -93,13 +95,20 @@ export function parseBulkShipmentCSV(text) {
         externalRef: 9,
       };
 
+  const anyHeaderMatched = Object.values(indexes).some((aliases) =>
+    aliases.some((alias) => normalizedHeaders.includes(alias))
+  );
+
   const columnIndex = (field) => {
     const aliases = indexes[field];
     const index = aliases
       .map((alias) => normalizedHeaders.indexOf(alias))
       .find((match) => match !== -1);
-    return index === undefined ? fallbackIndexes[field] : index;
+    if (index !== undefined) return index;
+    return anyHeaderMatched ? -1 : fallbackIndexes[field];
   };
+
+  const hasAreaColumn = indexes.area.some((alias) => normalizedHeaders.includes(alias));
 
   const value = (parts, field) => {
     const index = columnIndex(field);
@@ -108,17 +117,20 @@ export function parseBulkShipmentCSV(text) {
 
   return lines.slice(1).filter((line) => line.trim()).map((line) => {
     const parts = parseCSVLine(line);
+    const city = value(parts, "city");
+    const courierTracking = value(parts, "externalRef");
     return {
       receiverName: value(parts, "receiverName"),
       receiverPhone: value(parts, "receiverPhone"),
-      city: value(parts, "city"),
+      city,
       receiverAddress: value(parts, "receiverAddress"),
-      area: value(parts, "area"),
+      area: value(parts, "area") || (!hasAreaColumn ? city : ""),
       weight: parseFloat(value(parts, "weight")) || 0,
       pieces: parseInt(value(parts, "pieces"), 10) || 1,
       codAmount: parseFloat(value(parts, "codAmount").replace(/[^\d.]/g, "")) || 0,
       serviceType: value(parts, "serviceType"),
-      externalRef: value(parts, "externalRef"),
+      externalRef: courierTracking,
+      courierTrackingId: courierTracking, // Also populate as courierTrackingId for tracking lookup
     };
   });
 }

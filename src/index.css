@@ -308,6 +308,52 @@ button, a, [role="button"] {
 .website-dark .text-slate-700 {
   color: #cbd5e1 !important;
 }
+
+/* Public marketing site styling; keep portal surfaces isolated from this theme. */
+.public-site {
+  font-family: "Mona Sans", "Inter", sans-serif;
+}
+.public-site :focus-visible {
+  outline: 3px solid rgba(217, 153, 0, 0.75);
+  outline-offset: 3px;
+}
+.public-site summary::-webkit-details-marker {
+  display: none;
+}
+.public-site .site-hero-grid {
+  background-image:
+    linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: linear-gradient(to bottom, black, transparent 95%);
+}
+.site-skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 100;
+  transform: translateY(-160%);
+  border-radius: 0.75rem;
+  background: #fbbf24;
+  padding: 0.75rem 1rem;
+  color: #102642;
+  font-size: 0.875rem;
+  font-weight: 700;
+  transition: transform 160ms ease;
+}
+.site-skip-link:focus {
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .public-site *,
+  .public-site *::before,
+  .public-site *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 .website-dark .text-slate-500,
 .website-dark .text-slate-400 {
   color: #94a3b8 !important;

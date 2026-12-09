@@ -1,171 +1,208 @@
 import React, { useContext, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { Search, PackageSearch, CheckCircle2, Circle, MapPin, Copy, Check, AlertTriangle, Info, Package } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { Link, useSearchParams } from "react-router-dom";
+import {
+  AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, Copy, Info,
+  MapPin, Package, PackageSearch, Search, ShieldCheck,
+} from "lucide-react";
 import { AppContext } from "../../context/AppContext";
 import { findShipmentByQuery, sortTimelineEvents, statusStyle } from "../../lib/constants";
+import SeoHead from "../../components/website/SeoHead";
+import { Eyebrow, fieldFocusMotion } from "../../components/website/SiteUi";
 
 export default function PublicTrackPage() {
-  const { shipments = [], settings } = useContext(AppContext) || {};
+  const { shipments = [] } = useContext(AppContext) || {};
+  const reduceMotion = useReducedMotion();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get("cn") || "");
   const [result, setResult] = useState(null);
   const [searched, setSearched] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState("");
 
-  const NAVY = settings?.primaryColor || "#0A2342";
-  const YELLOW = settings?.accentColor || "#F4C430";
-
-  const doSearch = (q) => {
-    const trimmed = (q || "").trim();
+  const doSearch = (value) => {
+    const trimmed = (value || "").trim();
+    setQuery(value || "");
     setResult(trimmed ? findShipmentByQuery(shipments, trimmed) : null);
     setSearched(true);
+    setCopyError("");
   };
 
   useEffect(() => {
-    const cn = searchParams.get("cn");
-    if (cn && shipments.length > 0) doSearch(cn);
-  }, [shipments]);
+    const trackingNumber = searchParams.get("cn");
+    if (trackingNumber && shipments.length > 0) doSearch(trackingNumber);
+  }, [shipments, searchParams]);
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
+  const handleSubmit = (event) => {
+    event.preventDefault();
     doSearch(query);
   };
 
-  const copyId = () => {
-    navigator.clipboard.writeText(result.id);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyId = async () => {
+    try {
+      await navigator.clipboard.writeText(result.id);
+      setCopied(true);
+      setCopyError("");
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch (error) {
+      setCopyError("Could not copy the tracking number. Please select and copy it manually.");
+    }
   };
 
   const timeline = sortTimelineEvents(result?.timeline || []);
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6 lg:px-8">
-      <div className="text-center">
-        <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-white shadow-lg" style={{ background: NAVY }}>
-          <PackageSearch size={26} />
-        </span>
-        <h1 className="mt-5 font-display text-3xl font-extrabold text-[#0A2342]">Track Your Parcel</h1>
-        <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">
-          Enter your tracking number (CN), receiver phone number, or consignee name to see live delivery status.
-        </p>
-      </div>
-
-      <form onSubmit={handleSubmit} className="glass mt-8 flex flex-col gap-3 rounded-3xl p-4 sm:flex-row sm:items-center">
-        <div className="flex flex-1 items-center gap-2 rounded-2xl bg-white px-4 py-3.5 ring-1 ring-slate-200">
-          <Search size={17} className="shrink-0 text-slate-400" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="e.g. FLX-0001, 03001234567, or receiver name"
-            className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400"
-          />
-        </div>
-        <button
-          type="submit"
-          className="inline-flex items-center justify-center gap-2 rounded-2xl px-7 py-3.5 text-sm font-bold text-[#0A2342] shadow-lg transition hover:brightness-105"
-          style={{ background: `linear-gradient(135deg, ${YELLOW}, ${YELLOW})` }}
-        >
-          <Package size={16} /> Track
-        </button>
-      </form>
-
-      {searched && !result ? (
-        <div className="glass mt-8 flex flex-col items-center rounded-3xl p-10 text-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-red-50 text-red-500">
-            <AlertTriangle size={24} />
+    <div className="min-h-[65vh]">
+      <SeoHead
+        title="Track a Parcel"
+        description="Look up a shipment using its tracking number and review the available delivery status and shipment history."
+        noindex
+      />
+      <section className="relative overflow-hidden bg-[#f3f0e9]">
+        <div className="absolute -right-10 -top-32 h-96 w-96 rounded-full border border-[#102642]/[0.07]" />
+        <div className="absolute -right-2 -top-24 h-80 w-80 rounded-full border border-[#102642]/[0.07]" />
+        <div className="relative mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-18 lg:px-8">
+          <div className="mx-auto max-w-3xl text-center">
+            <motion.span
+              initial={reduceMotion ? false : { opacity: 0, rotate: -10, scale: 0.8 }}
+              animate={{ opacity: 1, rotate: 0, scale: 1 }}
+              transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 140, damping: 14 }}
+              className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-[#102642] text-amber-300"
+            >
+              <PackageSearch size={24} />
+            </motion.span>
+            <div className="mt-5"><Eyebrow>Shipment lookup</Eyebrow></div>
+            <motion.h1
+              initial={reduceMotion ? false : { opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={reduceMotion ? { duration: 0 } : { delay: 0.08, type: "spring", stiffness: 85, damping: 18 }}
+              className="mt-4 font-display text-4xl font-bold tracking-[-0.04em] text-[#102642] sm:text-5xl"
+            >
+              Where’s your parcel?
+            </motion.h1>
+            <p className="mx-auto mt-4 max-w-xl text-sm leading-6 text-slate-600 sm:text-base">Enter the tracking number from your shipper to see the status and available shipment history.</p>
           </div>
-          <h3 className="mt-4 font-display text-lg font-bold text-[#0A2342]">No shipment found</h3>
-          <p className="mt-2 max-w-sm text-[13px] text-slate-500">
-            We couldn't find a parcel matching "<strong>{query}</strong>". Please double-check the tracking number or contact support.
-          </p>
-        </div>
-      ) : result ? (
-        <div className="glass mt-8 overflow-hidden rounded-3xl">
-          {/* Header */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-5" style={{ background: `linear-gradient(135deg, ${NAVY}12, transparent)` }}>
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Tracking ID</p>
-              <div className="mt-1 flex items-center gap-2">
-                <span className="font-display text-xl font-extrabold text-[#0A2342]">{result.id}</span>
-                <button onClick={copyId} className="text-slate-400 transition hover:text-[#0A2342]">
-                  {copied ? <Check size={15} className="text-emerald-500" /> : <Copy size={15} />}
-                </button>
-              </div>
+
+          <motion.form
+            onSubmit={handleSubmit}
+            initial={reduceMotion ? false : { opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={reduceMotion ? { duration: 0 } : { delay: 0.18, duration: 0.35 }}
+            className="mx-auto mt-8 flex max-w-2xl flex-col gap-2 rounded-full border border-[#102642]/10 bg-white p-2 shadow-[0_12px_35px_-24px_rgba(16,38,66,.5)] sm:flex-row"
+          >
+            <label htmlFor="public-tracking-query" className="sr-only">Tracking number</label>
+            <div className="flex min-w-0 flex-1 items-center gap-3 px-3">
+              <Search size={18} className="shrink-0 text-slate-400" />
+              <motion.input
+                id="public-tracking-query"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Enter your tracking number"
+                whileFocus={reduceMotion ? undefined : fieldFocusMotion}
+                className="min-w-0 flex-1 bg-transparent py-3 text-sm text-[#102642] outline-none placeholder:text-slate-400"
+              />
             </div>
-            <span className={`rounded-full px-4 py-1.5 text-[12px] font-bold ring-1 ${statusStyle(result.status)}`}>
-              {result.status}
-            </span>
-          </div>
+            <motion.button type="submit" whileHover={reduceMotion ? undefined : { scale: 1.03 }} whileTap={reduceMotion ? undefined : { scale: 0.97 }} className="inline-flex items-center justify-center gap-2 rounded-full bg-amber-400 px-6 py-3 text-sm font-bold text-[#102642] transition hover:bg-amber-300">
+              Track parcel <ArrowRight size={15} />
+            </motion.button>
+          </motion.form>
+          <p className="mt-3 text-center text-xs text-slate-500">Need help with an order? <Link to="/contact" className="font-semibold text-[#102642] underline decoration-amber-500 underline-offset-2">Contact the team</Link>.</p>
+        </div>
+      </section>
 
-          <div className="grid gap-6 p-6 sm:grid-cols-3">
-            {/* Summary */}
-            <div className="space-y-3 text-[13px] sm:col-span-1">
-              {[
-                ["Receiver", result.cust],
-                ["Destination", result.city],
-                ["Service", result.serviceType || "Standard"],
-                ["Weight", result.weight ? `${result.weight} kg` : "—"],
-                ["Booked", result.date || result.createdAt || "—"],
-              ].map(([k, v]) => (
-                <div key={k} className="flex justify-between gap-3 border-b border-slate-50 pb-2">
-                  <span className="text-slate-400">{k}</span>
-                  <span className="text-right font-semibold text-slate-700">{v || "—"}</span>
+      <section className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
+        <AnimatePresence mode="wait">
+          {searched && !result ? (
+            <motion.div key="not-found" initial={reduceMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={reduceMotion ? undefined : { opacity: 0, y: -8 }} transition={{ duration: reduceMotion ? 0 : 0.2 }} className="rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm sm:p-12">
+              <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-amber-50 text-amber-700"><AlertTriangle size={24} /></span>
+              <h2 className="mt-4 font-display text-xl font-extrabold text-[#102642]">No shipment found</h2>
+              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-600">We couldn't find a shipment matching <strong className="text-[#102642]">{query}</strong>. Check the tracking number, or contact the shipper for assistance.</p>
+            </motion.div>
+          ) : result ? (
+            <motion.article key={result.id} initial={reduceMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={reduceMotion ? undefined : { opacity: 0, y: -8 }} transition={{ duration: reduceMotion ? 0 : 0.2 }} className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 bg-slate-50/80 px-5 py-5 sm:px-7">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">Tracking number</p>
+                  <div className="mt-1 flex items-center gap-2">
+                    <span className="font-display text-xl font-extrabold text-[#102642]">{result.id}</span>
+                    <button type="button" onClick={copyId} aria-label="Copy tracking number" className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-white hover:text-[#102642]">
+                      {copied ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
+                    </button>
+                  </div>
+                  {copyError && <p role="status" className="mt-1 text-xs text-amber-800">{copyError}</p>}
                 </div>
-              ))}
-              <div className="flex items-start gap-2 rounded-2xl bg-slate-50 p-3 text-[11.5px] leading-relaxed text-slate-500">
-                <Info size={14} className="mt-0.5 shrink-0" style={{ color: NAVY }} />
-                For delivery updates or to report an issue, please contact the shipper or our support team.
+                <span className={`rounded-full px-3.5 py-2 text-xs font-bold ring-1 ${statusStyle(result.status)}`}>{result.status}</span>
               </div>
-            </div>
 
-            {/* Timeline */}
-            <div className="sm:col-span-2">
-              <p className="mb-4 text-[11px] font-bold uppercase tracking-wider text-slate-400">Tracking History</p>
-              <div className="pl-1">
-                {timeline.length === 0 ? (
-                  <p className="text-[13px] text-slate-400">No tracking events yet.</p>
-                ) : (
-                  timeline.map((ev, i) => (
-                    <div key={i} className="relative flex gap-4">
-                      <div className="flex flex-col items-center">
-                        {ev.done !== false ? (
-                          <CheckCircle2 size={19} className="shrink-0 bg-white text-emerald-500" />
-                        ) : (
-                          <Circle size={19} className="shrink-0 bg-white text-slate-300" />
-                        )}
-                        {i < timeline.length - 1 && <div className="my-1 w-px flex-1 bg-slate-100" style={{ minHeight: 36 }} />}
+              <div className="grid gap-8 p-5 sm:p-7 lg:grid-cols-[0.85fr_1.15fr]">
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500">Shipment details</h2>
+                  <dl className="mt-4 divide-y divide-slate-100">
+                    {[
+                      ["Receiver", result.cust],
+                      ["Destination", result.city],
+                      ["Service", result.serviceType || "Standard"],
+                      ["Weight", result.weight ? `${result.weight} kg` : "—"],
+                      ["Booked", result.date || result.createdAt || "—"],
+                    ].map(([label, value]) => (
+                      <div key={label} className="flex justify-between gap-4 py-3 text-sm">
+                        <dt className="text-slate-500">{label}</dt><dd className="text-right font-semibold text-[#102642]">{value || "—"}</dd>
                       </div>
-                      <div className="pb-7">
-                        <p className={`text-[13.5px] font-semibold ${ev.done !== false ? "text-[#0A2342]" : "text-slate-400"}`}>{ev.t}</p>
-                        <p className="text-[12px] text-slate-400">{ev.d}</p>
-                        {ev.note && <p className="mt-0.5 text-[11px] italic text-slate-400">{ev.note}</p>}
-                      </div>
-                    </div>
-                  ))
-                )}
+                    ))}
+                  </dl>
+                  <div className="mt-4 flex gap-2.5 rounded-xl bg-blue-50 p-4 text-xs leading-5 text-blue-900">
+                    <Info size={15} className="mt-0.5 shrink-0" />
+                    For changes to an order or delivery instructions, contact your shipper directly.
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500">Tracking history</h2>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500"><ShieldCheck size={13} className="text-emerald-600" /> Shipment updates</span>
+                  </div>
+                  <div className="mt-5">
+                    {timeline.length === 0 ? (
+                      <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No tracking events are available yet.</p>
+                    ) : timeline.map((event, index) => (
+                      <motion.div
+                        key={`${event.t}-${event.d}-${index}`}
+                        initial={reduceMotion ? false : { opacity: 0, x: 12 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={reduceMotion ? { duration: 0 } : { delay: index * 0.07, type: "spring", stiffness: 100, damping: 18 }}
+                        className="relative flex gap-3.5"
+                      >
+                        <div className="flex flex-col items-center">
+                          {event.done !== false ? <CheckCircle2 size={19} className="shrink-0 text-emerald-600" /> : <Circle size={19} className="shrink-0 text-slate-300" />}
+                          {index < timeline.length - 1 && <span className="my-1 w-px flex-1 bg-slate-200" style={{ minHeight: 34 }} />}
+                        </div>
+                        <div className="pb-6">
+                          <p className={`text-sm font-bold ${event.done !== false ? "text-[#102642]" : "text-slate-400"}`}>{event.t}</p>
+                          <p className="mt-0.5 text-xs text-slate-500">{event.d}</p>
+                          {event.note && <p className="mt-1 text-xs italic text-slate-500">{event.note}</p>}
+                        </div>
+                      </motion.div>
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
 
-          {/* Route visual */}
-          <div className="border-t border-slate-100 bg-slate-50/60 px-6 py-4">
-            <div className="flex items-center gap-3 text-[12.5px] font-semibold text-slate-600">
-              <MapPin size={15} style={{ color: NAVY }} />
-              <span>{result.sender || "Origin"}</span>
-              <span className="h-px flex-1 border-t border-dashed border-slate-300" />
-              <span>{result.city}</span>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="glass mt-8 flex flex-col items-center rounded-3xl p-10 text-center">
-          <Package size={30} className="text-slate-300" />
-          <p className="mt-3 max-w-sm text-[13px] text-slate-500">
-            Enter a tracking number above to view real-time parcel status, route progress, and delivery timeline.
-          </p>
-        </div>
-      )}
+              <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 bg-slate-50/80 px-5 py-4 text-sm font-semibold text-slate-600 sm:px-7">
+                <MapPin size={16} className="text-amber-700" />
+                <span>{result.sender || "Origin"}</span>
+                <span className="hidden h-px flex-1 border-t border-dashed border-slate-300 sm:block" />
+                <span>{result.city || "Destination"}</span>
+              </div>
+            </motion.article>
+          ) : (
+            <motion.div key="empty" initial={reduceMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: reduceMotion ? 0 : 0.2 }} className="rounded-3xl border border-dashed border-slate-300 bg-white/70 px-6 py-12 text-center">
+              <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-500"><Package size={22} /></span>
+              <h2 className="mt-4 font-display text-base font-extrabold text-[#102642]">Your tracking details will appear here</h2>
+              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">Enter your tracking number above to look up the shipment status and available history.</p>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </section>
     </div>
   );
 }

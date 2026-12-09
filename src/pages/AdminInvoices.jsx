@@ -18,6 +18,7 @@ import { StatusPill } from "../components/ui/Badge";
 import { AppContext } from "../context/AppContext";
 import { generateInvoicePDF, generateCustomerInvoicePDF } from "../lib/pdfGenerator";
 import {
+  getInvoiceDailyOverview,
   resolveInvoiceParcels,
   findInvoiceCustomer,
 } from "../lib/invoiceCalculations";
@@ -284,7 +285,8 @@ function InvoiceHistory({ invoices, settings, shipperId, onUpdateStatus }) {
                                 invoice,
                                 parcels,
                                 findInvoiceCustomer(invoice, customers),
-                                settings
+                                settings,
+                                getInvoiceDailyOverview(invoice, shipments, customers)
                               );
                             } else {
                               await generateInvoicePDF(invoice, settings, parcels);

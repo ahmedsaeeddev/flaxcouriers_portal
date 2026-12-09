@@ -133,6 +133,7 @@ export default function Topbar({ title, subtitle, onMenu, dark, setDark, setPage
       </div>
 
       {/* Notifications Popover */}
+      {userRole === "admin" && (
       <div className="relative" ref={notifRef}>
         <button
           onClick={() => {
@@ -183,6 +184,7 @@ export default function Topbar({ title, subtitle, onMenu, dark, setDark, setPage
           </div>
         )}
       </div>
+      )}
 
       {/* User profile preview */}
       <div className="flex items-center gap-2 pl-1">

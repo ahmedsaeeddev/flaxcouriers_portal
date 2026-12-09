@@ -19,12 +19,13 @@ import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Field from "../components/ui/Field";
 import TableShell from "../components/ui/TableShell";
-import Toast from "../components/Toast";
+import { showAppToast } from "../lib/appToast";
 import { AppContext } from "../context/AppContext";
 import {
   BRAND_LOGO_URL,
   DELIVERY_ASSIGNABLE_STATUSES,
   DELIVERY_SHEET_OUTCOME_STATUSES,
+  SHEET_IN_PROGRESS_STATUSES,
   inputCls,
 } from "../lib/constants";
 import { generateDeliverySheetPDF, generateBarcodeSheet } from "../lib/pdfGenerator";
@@ -314,7 +315,6 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [toast, setToast] = useState({ open: false, message: "", type: "success" });
   const routeInitializedRef = useRef("");
   const videoRef = useRef(null);
   const scannerHandlerRef = useRef(null);
@@ -463,6 +463,13 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
         const shipment = shipments.find((item) => item.id === parcel.shipmentId);
         return {
           ...parcel,
+          status:
+            shipment &&
+            SHEET_IN_PROGRESS_STATUSES.includes(parcel.status) &&
+            DELIVERY_SHEET_OUTCOME_STATUSES.includes(shipment.status) &&
+            !SHEET_IN_PROGRESS_STATUSES.includes(shipment.status)
+              ? shipment.status
+              : parcel.status,
           shipper: shipment?.sender || parcel.shipper || "",
           shipperPhone: shipment?.senderPhone || parcel.shipperPhone || "",
           codAmount: shipment ? parseAmount(shipment.cod) : Number(parcel.codAmount) || 0,
@@ -744,16 +751,22 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
   const handleSave = async (afterSave = "list") => {
     setFormError("");
     if (!form.riderId) {
-      setFormError("Select an active rider for this delivery sheet.");
+      const msg = "Select an active rider for this delivery sheet.";
+      setFormError(msg);
+      showAppToast(msg, "warning");
       return;
     }
     if (form.parcels.length === 0) {
-      setFormError("Add at least one parcel to the delivery sheet.");
+      const msg = "Add at least one parcel to the delivery sheet.";
+      setFormError(msg);
+      showAppToast(msg, "warning");
       return;
     }
     const deliveryArea = form.area.trim();
     if (!form.origin.trim() || !deliveryArea) {
-      setFormError("Select the sheet city and delivery area.");
+      const msg = "Select the sheet city and delivery area.";
+      setFormError(msg);
+      showAppToast(msg, "warning");
       return;
     }
 
@@ -773,9 +786,11 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
       let createdSheet = null;
       if (editingDocId) {
         await updateDeliverySheet(editingDocId, payload);
+        showAppToast(`Delivery sheet ${payload.status === "Close" ? "closed" : "saved"} successfully.`, "success");
       } else {
         createdSheet = await createDeliverySheet(payload);
         setEditingDocId(createdSheet._docId);
+        showAppToast("Delivery sheet created successfully.", "success");
       }
 
       if (afterSave === "add") {
@@ -793,7 +808,9 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
       }
       return createdSheet || selectedSheet;
     } catch (error) {
-      setFormError(error.message || "Could not save this delivery sheet.");
+      const msg = error.message || "Could not save this delivery sheet.";
+      setFormError(msg);
+      showAppToast(msg, "error");
     } finally {
       setSubmitting(false);
     }
@@ -803,18 +820,10 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
     if (sheet.status === "Close") return;
     try {
       await updateDeliverySheet(sheet._docId, { ...sheet, status: "Close" });
-      showToast("Delivery sheet closed successfully.");
+      showAppToast("Delivery sheet closed successfully.", "success");
     } catch (error) {
-      showToast(error.message || "Could not update the delivery sheet.", "error");
+      showAppToast(error.message || "Could not update the delivery sheet.", "error");
     }
-  };
-
-  const closeToast = () => {
-    setToast((prev) => ({ ...prev, open: false }));
-  };
-
-  const showToast = (message, type = "success") => {
-    setToast({ open: true, message, type });
   };
 
   const isNewSheetPage = initialMode === "new" && !editingDocId;
@@ -1603,45 +1612,5 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
         </tr>
       )}
     />
-  );
-
-  if (editorOpen && isNewSheetPage) {
-    return (
-      <>
-        <NewSheetForm />
-        <Toast
-          open={toast.open}
-          message={toast.message}
-          type={toast.type}
-          onClose={closeToast}
-        />
-      </>
-    );
-  }
-
-  if (editorOpen) {
-    return (
-      <>
-        <EditSheetForm />
-        <Toast
-          open={toast.open}
-          message={toast.message}
-          type={toast.type}
-          onClose={closeToast}
-        />
-      </>
-    );
-  }
-
-  return (
-    <>
-      <SheetList />
-      <Toast
-        open={toast.open}
-        message={toast.message}
-        type={toast.type}
-        onClose={closeToast}
-      />
-    </>
   );
 }

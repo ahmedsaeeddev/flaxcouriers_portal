@@ -1,123 +1,169 @@
 import React, { useContext } from "react";
 import { Link } from "react-router-dom";
-import { Target, Eye, HeartHandshake, Award, ArrowRight } from "lucide-react";
+import { motion, useReducedMotion } from "framer-motion";
+import { ArrowRight, Eye, Handshake, PackageCheck, ShieldCheck } from "lucide-react";
 import { AppContext } from "../../context/AppContext";
+import SeoHead from "../../components/website/SeoHead";
+import { Eyebrow, PrimaryLink, Reveal, ScrollParallax, StaggerGroup, StaggerItem, TiltCard } from "../../components/website/SiteUi";
 
-const VALUES = [
-  { icon: Target, title: "Our Mission", text: "To deliver every parcel safely, on time, and with complete transparency — empowering businesses of every size to reach customers across Pakistan." },
-  { icon: Eye, title: "Our Vision", text: "To be the most trusted courier & logistics partner in Pakistan — the first choice for e-commerce, retail, and enterprise shipping." },
-  { icon: HeartHandshake, title: "Our Promise", text: "Honest pricing, careful handling, live tracking, and a support team that actually answers — on every single shipment." },
-];
-
-const MILESTONES = [
-  { year: "2019", text: "Flax Couriers founded with a small fleet serving Karachi." },
-  { year: "2021", text: "Expanded to 15 cities with COD collection services." },
-  { year: "2023", text: "Launched the shipper portal with live tracking & settlements." },
-  { year: "2025", text: "Coverage across 50+ cities with API integration for enterprises." },
+const PRINCIPLES = [
+  {
+    number: "01",
+    icon: PackageCheck,
+    title: "Keep the details straight",
+    copy: "Good delivery starts with correct parcel, sender, and recipient information.",
+  },
+  {
+    number: "02",
+    icon: Eye,
+    title: "Make the status visible",
+    copy: "Shippers need a clear record of what has happened and what comes next.",
+  },
+  {
+    number: "03",
+    icon: Handshake,
+    title: "Stay useful to the people shipping",
+    copy: "Services and account tools should support the day-to-day work behind every order.",
+  },
 ];
 
 export default function AboutPage() {
   const { settings } = useContext(AppContext) || {};
-  const NAVY = settings?.primaryColor || "#0A2342";
-  const YELLOW = settings?.accentColor || "#F4C430";
+  const reduceMotion = useReducedMotion();
   const companyName = settings?.companyName || "Flax Couriers";
 
   return (
-    <div>
-      {/* Hero */}
-      <section className="relative overflow-hidden py-20 text-white" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, #123566 60%, #081b36 100%)` }}>
-        <div className="pointer-events-none absolute inset-0 opacity-25" style={{ backgroundImage: "radial-gradient(circle at 1px 1px, rgba(255,255,255,0.25) 1px, transparent 0)", backgroundSize: "26px 26px" }} />
-        <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <span className="text-[11px] font-bold uppercase tracking-[0.25em]" style={{ color: YELLOW }}>About Us</span>
-          <h1 className="mt-4 max-w-3xl font-display text-4xl font-extrabold leading-tight sm:text-5xl">
-            Moving Pakistan's parcels, <span style={{ color: YELLOW }}>one scan at a time</span>
-          </h1>
-          <p className="mt-5 max-w-2xl text-[15px] leading-relaxed text-white/65">
-            {companyName} is a courier &amp; logistics company built on technology — real-time tracking,
-            automated settlements, and a nationwide rider network that keeps your deliveries moving.
-          </p>
-        </div>
-      </section>
+    <div className="overflow-hidden">
+      <SeoHead
+        title="About Flax Couriers"
+        description="Learn about Flax Couriers' practical approach to parcel delivery, shipment visibility, COD support, and working with businesses across Pakistan."
+      />
 
-      {/* Story + values */}
-      <section className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8">
-        <div className="grid gap-10 lg:grid-cols-2 lg:items-start">
-          <div>
-            <h2 className="font-display text-3xl font-extrabold text-[#0A2342]">Our Story</h2>
-            <div className="mt-5 space-y-4 text-[14px] leading-relaxed text-slate-600">
-              <p>
-                {companyName} started with a simple frustration: shippers couldn't see where their
-                parcels were, couriers relied on paper registers, and COD money moved without clear
-                records. We built the portal first — then the fleet around it.
-              </p>
-              <p>
-                Today our operations dashboard powers bookings, pickup sheets, delivery sheets,
-                return management, invoicing and settlements for hundreds of businesses — while our
-                riders deliver with barcode-scanned proof at every step.
-              </p>
-              <p>
-                Every feature in this portal exists because it solved a real problem on the ground:
-                missed scans, lost COD, disputed deliveries, and customers asking "where is my parcel?"
-              </p>
+      <section className="relative bg-[#f3f0e9]">
+        <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[1.05fr_0.95fr] lg:px-8 lg:py-24">
+          <Reveal>
+            <Eyebrow>About {companyName}</Eyebrow>
+            <h1 className="mt-5 max-w-3xl font-display text-4xl font-bold leading-[1.06] tracking-[-0.04em] text-[#102642] sm:text-5xl lg:text-6xl">
+              A parcel changes hands. <span className="text-[#bc8500]">It shouldn’t lose its story.</span>
+            </h1>
+            <p className="mt-6 max-w-xl text-base leading-7 text-slate-600">
+              We help businesses move orders and keep a useful record of each shipment—from booking and COD to delivery updates and returns.
+            </p>
+            <div className="mt-8 flex flex-wrap items-center gap-4">
+              <PrimaryLink to="/services">See how we can help <ArrowRight size={16} /></PrimaryLink>
+              <Link to="/contact" className="text-sm font-bold text-[#102642] underline decoration-[#bc8500]/60 underline-offset-4 hover:decoration-[#102642]">Talk to the team</Link>
             </div>
-          </div>
+          </Reveal>
 
-          <div className="space-y-4">
-            {VALUES.map((v) => (
-              <div key={v.title} className="glass flex gap-4 rounded-3xl p-5">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-md" style={{ background: NAVY }}>
-                  <v.icon size={20} />
-                </span>
+          <ScrollParallax distance={16}>
+            <TiltCard className="relative mx-auto w-full max-w-[500px]" maxTilt={3}>
+              <motion.div
+                initial={reduceMotion ? false : { opacity: 0, scale: 0.94, rotate: 2 }}
+                whileInView={{ opacity: 1, scale: 1, rotate: 0 }}
+                viewport={{ once: true, amount: 0.3 }}
+                transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 65, damping: 17 }}
+              >
+              <div className="absolute -left-8 top-12 h-56 w-56 rounded-full border border-[#102642]/10" />
+              <div className="absolute -left-1 top-[5.8rem] h-40 w-40 rounded-full border border-[#102642]/10" />
+              <div className="relative rounded-[2rem] bg-[#102642] p-7 text-white sm:p-9">
+              <div className="flex items-start justify-between gap-5">
                 <div>
-                  <h3 className="font-display text-[15px] font-bold text-[#0A2342]">{v.title}</h3>
-                  <p className="mt-1 text-[13px] leading-relaxed text-slate-500">{v.text}</p>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-300">A better handoff</p>
+                  <h2 className="mt-3 max-w-xs font-display text-2xl font-bold leading-tight">From sender to doorstep, keep the thread connected.</h2>
                 </div>
+                <motion.span
+                  className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-amber-300 text-[#102642]"
+                  animate={reduceMotion ? undefined : { rotate: [0, 7, -7, 0] }}
+                  transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
+                >
+                  <PackageCheck size={21} />
+                </motion.span>
               </div>
-            ))}
-          </div>
+              <svg viewBox="0 0 420 150" className="mt-7 w-full" aria-label="A parcel route joining sender and receiver">
+                <motion.path
+                  d="M22 104 C92 104 82 43 154 43 S230 112 291 86 S339 35 398 35"
+                  fill="none"
+                  stroke="rgba(255,255,255,.25)"
+                  strokeWidth="2"
+                  strokeDasharray="3 8"
+                  initial={reduceMotion ? false : { pathLength: 0 }}
+                  whileInView={{ pathLength: 1 }}
+                  viewport={{ once: true }}
+                  transition={reduceMotion ? { duration: 0 } : { duration: 1.5, ease: "easeInOut", delay: 0.25 }}
+                />
+                <motion.path
+                  d="M22 104 C92 104 82 43 154 43 S230 112 291 86 S339 35 398 35"
+                  fill="none"
+                  stroke="#F4C430"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  initial={reduceMotion ? false : { pathLength: 0 }}
+                  whileInView={{ pathLength: 1 }}
+                  viewport={{ once: true }}
+                  transition={reduceMotion ? { duration: 0 } : { duration: 1.5, ease: "easeInOut", delay: 0.25 }}
+                />
+                <circle cx="22" cy="104" r="7" fill="#F4C430" />
+                <motion.circle
+                  cx="398" cy="35" r="7" fill="#fff"
+                  animate={reduceMotion ? undefined : { r: [6, 9, 6] }}
+                  transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+                />
+                <text x="15" y="136" fill="rgba(255,255,255,.65)" fontSize="11">Sender</text>
+                <text x="365" y="18" fill="rgba(255,255,255,.65)" fontSize="11">Receiver</text>
+              </svg>
+              <p className="mt-3 border-t border-white/10 pt-4 text-xs leading-5 text-white/55">A simple idea behind our delivery services and shipper tools.</p>
+              </div>
+              </motion.div>
+            </TiltCard>
+          </ScrollParallax>
         </div>
       </section>
 
-      {/* Timeline */}
-      <section className="py-20" style={{ background: `linear-gradient(180deg, #F1F4F9 0%, #E9EEF6 100%)` }}>
-        <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
-          <div className="text-center">
-            <span className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#0A2342]" style={{ background: YELLOW }}>
-              <Award size={12} /> Our Journey
-            </span>
-            <h2 className="mt-4 font-display text-3xl font-extrabold text-[#0A2342]">Milestones</h2>
+      <section className="mx-auto grid max-w-7xl gap-10 px-4 py-20 sm:px-6 lg:grid-cols-[0.75fr_1.25fr] lg:px-8 lg:py-28">
+        <Reveal>
+          <Eyebrow>Why we do it this way</Eyebrow>
+          <h2 className="mt-4 font-display text-3xl font-bold leading-tight tracking-tight text-[#102642] sm:text-4xl">Shipping takes coordination, not slogans.</h2>
+        </Reveal>
+        <Reveal delay={0.1}>
+          <div className="space-y-5 border-l-2 border-amber-400 pl-6 text-[15px] leading-7 text-slate-600 sm:pl-8">
+            <p>Behind every parcel is a business keeping a promise to its customer. A pickup has to be arranged, details need to be right, and someone needs to know where the parcel is.</p>
+            <p>{companyName} brings delivery services and shipper account tools together so businesses can manage bookings, shipment status, COD records, and returns with fewer loose ends.</p>
+            <p>We keep our focus on the practical parts: careful handling, useful updates, and support when a shipment needs attention.</p>
           </div>
-          <div className="mt-12 space-y-0">
-            {MILESTONES.map((m, i) => (
-              <div key={m.year} className="relative flex gap-5 pb-8 last:pb-0">
-                {i < MILESTONES.length - 1 && (
-                  <span className="absolute left-[15px] top-9 h-full w-px bg-slate-300" />
-                )}
-                <span className="z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-display text-[11px] font-extrabold text-[#0A2342] shadow" style={{ background: YELLOW }}>
-                  {i + 1}
+        </Reveal>
+      </section>
+
+      <section className="bg-white">
+        <div className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:px-8 lg:py-24">
+          <Reveal>
+            <Eyebrow>What matters on the road</Eyebrow>
+            <h2 className="mt-4 max-w-xl font-display text-3xl font-bold leading-tight tracking-tight text-[#102642] sm:text-4xl">Small details. Better deliveries.</h2>
+          </Reveal>
+          <StaggerGroup className="mt-10 grid border-y border-[#102642]/10 md:grid-cols-3">
+            {PRINCIPLES.map(({ number, icon: Icon, title, copy }, index) => (
+              <StaggerItem key={number} className={`border-b border-[#102642]/10 py-6 md:border-b-0 md:px-6 md:py-8 ${index ? "md:border-l" : "md:pl-0"} ${index === 2 ? "border-b-0" : ""}`}>
+                <span className="flex items-center justify-between">
+                  <span className="font-mono text-xs text-amber-700">{number}</span>
+                  <motion.span whileHover={reduceMotion ? undefined : { rotate: -8, scale: 1.08 }} className="text-[#102642]"><Icon size={20} /></motion.span>
                 </span>
-                <div className="glass flex-1 rounded-2xl px-5 py-4">
-                  <p className="font-display text-sm font-extrabold" style={{ color: NAVY }}>{m.year}</p>
-                  <p className="mt-1 text-[13px] text-slate-600">{m.text}</p>
-                </div>
-              </div>
+                <h3 className="mt-7 font-display text-lg font-bold text-[#102642]">{title}</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-600">{copy}</p>
+              </StaggerItem>
             ))}
-          </div>
+          </StaggerGroup>
         </div>
       </section>
 
-      {/* CTA */}
-      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
-        <div className="overflow-hidden rounded-[28px] p-10 text-center text-white sm:p-14" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, #123566 100%)` }}>
-          <h2 className="font-display text-3xl font-extrabold">Ready to ship with us?</h2>
-          <p className="mx-auto mt-3 max-w-md text-sm text-white/60">Create your shipper account and start booking parcels in minutes.</p>
-          <Link
-            to="/login"
-            className="mt-7 inline-flex items-center gap-2 rounded-2xl px-7 py-3.5 text-sm font-bold shadow-xl transition hover:brightness-105"
-            style={{ background: YELLOW, color: NAVY }}
-          >
-            Get Started <ArrowRight size={15} />
-          </Link>
+      <section className="bg-[#102642] text-white">
+        <div className="mx-auto grid max-w-7xl gap-10 px-4 py-16 sm:px-6 lg:grid-cols-[1fr_auto] lg:items-center lg:px-8 lg:py-20">
+          <Reveal>
+            <Eyebrow light>Shipping with Flax Couriers</Eyebrow>
+            <h2 className="mt-4 max-w-3xl font-display text-3xl font-bold leading-tight sm:text-4xl">Need a courier partner for your orders?</h2>
+            <p className="mt-4 max-w-xl text-sm leading-6 text-white/65">Tell us what you ship and where it goes. We’ll help you check the available services and account requirements.</p>
+          </Reveal>
+          <motion.div whileHover={reduceMotion ? undefined : { x: 4 }}>
+            <PrimaryLink to="/contact">Talk to us <ArrowRight size={16} /></PrimaryLink>
+          </motion.div>
         </div>
       </section>
     </div>

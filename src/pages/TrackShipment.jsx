@@ -20,6 +20,7 @@ export default function TrackShipment() {
   });
   const [foundShipment, setFoundShipment] = useState(null);
   const [hasSearched, setHasSearched] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [recentSearches, setRecentSearches] = useState(() => {
     try { return JSON.parse(localStorage.getItem("fcs_recent_tracks") || "[]"); } catch { return []; }
   });
@@ -53,8 +54,12 @@ export default function TrackShipment() {
         return next;
       });
     }
-    setFoundShipment(trimmed ? findShipmentByQuery(shipments, trimmed) : null);
-    setHasSearched(true);
+    setSearchLoading(true);
+    setTimeout(() => {
+      setFoundShipment(trimmed ? findShipmentByQuery(shipments, trimmed) : null);
+      setHasSearched(true);
+      setSearchLoading(false);
+    }, 600);
   };
 
   // Perform initial search
@@ -188,7 +193,12 @@ export default function TrackShipment() {
         )}
       </Card>
 
-      {hasSearched && !foundShipment ? (
+      {searchLoading ? (
+        <Card className="p-8 text-center max-w-lg mx-auto flex flex-col items-center">
+          <div className="h-10 w-10 border-3 border-[#F4C430] border-t-transparent rounded-full animate-spin" />
+          <p className="mt-4 text-sm text-slate-500">Searching for shipment...</p>
+        </Card>
+      ) : hasSearched && !foundShipment ? (
         <Card className="p-8 text-center max-w-lg mx-auto flex flex-col items-center">
           <div className="w-12 h-12 bg-red-50 text-red-600 rounded-full flex items-center justify-center mb-3">
             <AlertTriangle size={22} />

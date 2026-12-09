@@ -47,6 +47,7 @@ export default function CreateBookingModal({ isOpen, onClose }) {
     if (isOpen) {
       const generatedCn = "FLX" + Math.floor(10000000 + Math.random() * 89999999);
       setCn(generatedCn);
+      setDestination("Karachi");
       setApiTrackingNo("");
       setSuccess(false);
 
@@ -69,6 +70,10 @@ export default function CreateBookingModal({ isOpen, onClose }) {
       alert("Please enter Consignee Name and Consignee Phone.");
       return;
     }
+    if (!destination.trim()) {
+      alert("Please enter a destination.");
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -78,8 +83,8 @@ export default function CreateBookingModal({ isOpen, onClose }) {
         receiverName: consignee.trim(),
         receiverPhone: consigneePhone.trim(),
         receiverPhone2: alternatePhone.trim(),
-        receiverAddress: consigneeAddress.trim() || `${consignee.trim()} Address, ${destination}`,
-        city: destination,
+        receiverAddress: consigneeAddress.trim() || `${consignee.trim()} Address, ${destination.trim()}`,
+        city: destination.trim(),
         senderName: shipper || "",
         shipperAccNum: currentShipper?.accNum || "",
         codAmount: parseFloat(cod) || 0,
@@ -193,23 +198,19 @@ export default function CreateBookingModal({ isOpen, onClose }) {
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     {t("Destination")}:
                   </label>
-                  <div className="flex items-center gap-1">
-                    <select
-                      value={destination}
-                      onChange={(e) => setDestination(e.target.value)}
-                      className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded outline-none focus:border-[#F4C430]"
-                    >
-                      {CITIES.map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                    </select>
-                    <button type="button" className="p-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded text-slate-500">
-                      <Edit2 size={12} />
-                    </button>
-                    <button type="button" className="p-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded text-slate-500">
-                      <Plus size={12} />
-                    </button>
-                  </div>
+                  <input
+                    type="text"
+                    list="booking-destination-cities"
+                    required
+                    value={destination}
+                    onChange={(e) => setDestination(e.target.value)}
+                    placeholder="Karachi"
+                    autoComplete="off"
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded outline-none focus:border-[#F4C430]"
+                  />
+                  <datalist id="booking-destination-cities">
+                    {CITIES.map((city) => <option key={city} value={city} />)}
+                  </datalist>
                 </div>
               </div>
 

@@ -8,7 +8,12 @@ import { StatusPill } from "../components/ui/Badge";
 import { AppContext } from "../context/AppContext";
 import { inputCls, SHIPMENT_STATUS_OPTIONS } from "../lib/constants";
 import { generateInvoicePDF, generateShipmentInvoicePDF, generateCustomerInvoicePDF } from "../lib/pdfGenerator";
-import { resolveInvoiceParcels } from "../lib/invoiceCalculations";
+import {
+  formatPKR,
+  getInvoiceDailyOverview,
+  parseMoney,
+  resolveInvoiceParcels,
+} from "../lib/invoiceCalculations";
 import AdminInvoices from "./AdminInvoices";
 
 function getLocalDateKey(date) {
@@ -134,6 +139,18 @@ function ClientInvoices() {
     ...SHIPMENT_STATUS_OPTIONS.filter((status) => invoiceStatusCounts[status]),
     ...Object.keys(invoiceStatusCounts).filter((status) => !SHIPMENT_STATUS_OPTIONS.includes(status)).sort(),
   ];
+  const deliveredParcelCount = invoiceShipments.filter(
+    (shipment) => getInvoiceStatus(shipment).toLowerCase() === "delivered"
+  ).length;
+  const otherParcelCount = invoiceShipments.length - deliveredParcelCount;
+  const dailyCodTotal = invoiceShipments.reduce(
+    (total, shipment) => total + parseMoney(shipment.codAmount ?? shipment.cod),
+    0
+  );
+  const dailyDeliveryCharges = invoiceShipments.reduce(
+    (total, shipment) => total + parseMoney(shipment.deliveryCharges ?? shipment.deliveryCharge),
+    0
+  );
 
   const handleGenerate = async (e) => {
     e.preventDefault();
@@ -223,7 +240,13 @@ function ClientInvoices() {
                     try {
                       const parcels = resolveInvoiceParcels(r, userShipments || [], invoiceParcels);
                       if (r.invoiceNo || r.customerId) {
-                        await generateCustomerInvoicePDF(r, parcels, currentShipper, settings);
+                        await generateCustomerInvoicePDF(
+                          r,
+                          parcels,
+                          currentShipper,
+                          settings,
+                          getInvoiceDailyOverview(r, userShipments || [], customers)
+                        );
                       } else {
                         await generateInvoicePDF(r, settings, parcels);
                       }
@@ -286,13 +309,75 @@ function ClientInvoices() {
           {invoiceShipments.length === 0 ? (
             <p className="py-5 text-sm text-slate-500">No parcels were booked on this date.</p>
           ) : (
-            <div className="divide-y divide-slate-100">
-              {invoiceStatusRows.map((status) => (
-                <div key={status} className="flex items-center justify-between py-3 text-sm">
-                  <span className="text-slate-600">{status}</span>
-                  <span className="font-medium tabular-nums text-slate-800">{invoiceStatusCounts[status]}</span>
+            <div className="pt-4">
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                {[
+                  ["Total parcels", invoiceShipments.length],
+                  ["Delivered", deliveredParcelCount],
+                  ["Not delivered", otherParcelCount],
+                  ["Total COD", formatPKR(dailyCodTotal)],
+                  ["Delivery charges", formatPKR(dailyDeliveryCharges)],
+                ].map(([label, value]) => (
+                  <div key={label} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                    <p className="text-xs text-slate-500">{label}</p>
+                    <p className="mt-1 text-base font-semibold tabular-nums text-slate-800">{value}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-5">
+                <h3 className="mb-2 text-sm font-semibold text-slate-700">Parcel details</h3>
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full min-w-[850px] text-left text-sm">
+                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2">#</th>
+                        <th className="px-3 py-2">Tracking number</th>
+                        <th className="px-3 py-2">Receiver</th>
+                        <th className="px-3 py-2">Phone</th>
+                        <th className="px-3 py-2">Destination</th>
+                        <th className="px-3 py-2">Status</th>
+                        <th className="px-3 py-2 text-right">COD</th>
+                        <th className="px-3 py-2 text-right">Delivery charge</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {invoiceShipments.map((shipment, index) => (
+                        <tr key={shipment._docId || shipment.id || index}>
+                          <td className="px-3 py-2 tabular-nums text-slate-500">{index + 1}</td>
+                          <td className="px-3 py-2 font-mono text-xs text-slate-700">
+                            {shipment.trackingNo || shipment.id || shipment._docId || "—"}
+                          </td>
+                          <td className="px-3 py-2 text-slate-700">
+                            {shipment.receiverName || shipment.cust || "—"}
+                          </td>
+                          <td className="px-3 py-2 text-slate-600">{shipment.receiverPhone || "—"}</td>
+                          <td className="px-3 py-2 text-slate-600">{shipment.city || "—"}</td>
+                          <td className="px-3 py-2 text-slate-600">{getInvoiceStatus(shipment)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-slate-700">
+                            {formatPKR(shipment.codAmount ?? shipment.cod)}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-slate-700">
+                            {formatPKR(shipment.deliveryCharges ?? shipment.deliveryCharge)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-              ))}
+              </div>
+
+              <div className="mt-5 max-w-md">
+                <h3 className="mb-1 text-sm font-semibold text-slate-700">Status breakdown</h3>
+                <div className="divide-y divide-slate-100">
+                  {invoiceStatusRows.map((status) => (
+                    <div key={status} className="flex items-center justify-between py-2 text-sm">
+                      <span className="text-slate-600">{status}</span>
+                      <span className="font-medium tabular-nums text-slate-800">{invoiceStatusCounts[status]}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
         </section>

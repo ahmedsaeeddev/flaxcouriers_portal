@@ -396,6 +396,34 @@ export const filterParcelsForInvoice = (parcels, filters, customers = []) => {
   return filtered;
 };
 
+export const getInvoiceDailyOverview = (invoice, shipments = [], customers = []) => {
+  if (!invoice || (!invoice.parcelFrom && !invoice.parcelTo)) return null;
+
+  const customer = findInvoiceCustomer(invoice, customers);
+  const customerId = String(
+    invoice.customerId || customer?._docId || customer?.id || customer?.accNum || ""
+  );
+  const parcels = customerId
+    ? filterParcelsForInvoice(
+        shipments,
+        {
+          customerId,
+          fromDate: invoice.parcelFrom || undefined,
+          toDate: invoice.parcelTo || undefined,
+          thirdPartyPayment: "Both",
+          alreadyInvoicedIds: [],
+        },
+        customers
+      )
+    : [];
+
+  return {
+    fromDate: invoice.parcelFrom || "",
+    toDate: invoice.parcelTo || "",
+    parcels,
+  };
+};
+
 /**
  * Format date for display (Sept. 29, 2026 format)
  */

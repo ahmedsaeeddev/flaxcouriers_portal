@@ -1,10 +1,11 @@
-import React, { useState, useContext } from "react";
+import React, { useState, useContext, useCallback } from "react";
 import {
   Plus, Eye, X, Trash2, Edit, Key, Copy, Check,
-  ShieldCheck, UserPlus, AlertCircle, RefreshCcw, Hash
+  ShieldCheck, UserPlus, AlertCircle, RefreshCcw, Hash, Monitor
 } from "lucide-react";
 import { createUserWithEmailAndPassword } from "firebase/auth";
 import { secondaryAuth } from "../firebase/firebase";
+import ShipperPortalPreview from "../components/ShipperPortalPreview";
 import TableShell from "../components/ui/TableShell";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
@@ -32,15 +33,41 @@ function isOwnShipperRecord(customer, shipper) {
   return Boolean(email && selfEmail && email === selfEmail);
 }
 
+function getCustomerCreatedAt(customer) {
+  const value = customer.createdAt || customer.createdOn || customer.joinedAt;
+  if (!value) return null;
+  const date = typeof value.toDate === "function"
+    ? value.toDate()
+    : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 export default function CustomersPage() {
-  const { customers, addShipper, updateCustomer, deleteCustomer, userRole, currentShipper } = useContext(AppContext);
+  const {
+    customers,
+    shipments,
+    pickups,
+    invoices,
+    tickets,
+    addShipper,
+    updateCustomer,
+    deleteCustomer,
+    userRole,
+    currentShipper,
+  } = useContext(AppContext);
   const [searchValue, setSearchValue]     = useState("");
+  const [statusFilter, setStatusFilter]   = useState("all");
+  const [cityFilter, setCityFilter]       = useState("all");
+  const [branchFilter, setBranchFilter]   = useState("all");
+  const [fromDateFilter, setFromDateFilter] = useState("");
   const [showAddModal, setShowAddModal]   = useState(false);
   const [selectedCust, setSelectedCust]  = useState(null);
   const [editCust, setEditCust]          = useState(null);
   const [createdCreds, setCreatedCreds]  = useState(null);
   const [copied, setCopied]              = useState(false);
   const [submitting, setSubmitting]      = useState(false);
+  const [previewShipper, setPreviewShipper] = useState(null);
+  const [portalError, setPortalError]    = useState("");
   const [formError, setFormError]        = useState("");
 
   // Form fields
@@ -50,27 +77,45 @@ export default function CustomersPage() {
   const [phone, setPhone]     = useState("");
   const [city, setCity]       = useState("Karachi");
   const [address, setAddress] = useState("");
+  const closePreview = useCallback(() => setPreviewShipper(null), []);
 
+  const cities = [...new Set(customers.map((customer) => customer.city).filter(Boolean))].sort();
+  const branches = [...new Set(customers.map((customer) => customer.branch).filter(Boolean))].sort();
   const filteredCustomers = customers.filter((r) => {
-    // Only show shippers (type === "shipper") or legacy shippers without type field
-    const isShipper = r.type === "shipper" || (!r.type && r.role === "client");
-    if (!isShipper) return false;
+    // Show as shipper if: type is shipper, role is client/shipper, has accNum, OR is legacy without explicit type
+    const isShipper = r.type === "shipper" || r.role === "client" ||
+      r.role === "shipper" || Boolean(r.accNum) ||
+      (!r.type && !r.role && !r.accNum); // Legacy records without any type field
+    if (!isShipper) {
+      console.log("[CustomersPage] Filtered out non-shipper:", r.email, r._docId, { type: r.type, role: r.role, accNum: r.accNum });
+      return false;
+    }
 
     const s = searchValue.toLowerCase();
-    return (
-      (r.name  && r.name.toLowerCase().includes(s)) ||
-      (r.email && r.email.toLowerCase().includes(s)) ||
-      (r.city  && r.city.toLowerCase().includes(s))  ||
-      (r.phone && r.phone.includes(s)) ||
-      (r.accNum && r.accNum.includes(s))
-    );
+    const searchMatches = [
+      r.name, r.company, r.brandName, r.email, r.city, r.branch, r.phone,
+      r.accNum, r.cnic, r.customerCNIC, r.bankIBN, r.bankIban, r.salesPerson,
+    ].some((value) => String(value || "").toLowerCase().includes(s));
+    const customerStatus = String(r.status || "Active").toLowerCase();
+    const createdAt = getCustomerCreatedAt(r);
+    return searchMatches &&
+      (statusFilter === "all" || customerStatus === statusFilter) &&
+      (cityFilter === "all" || r.city === cityFilter) &&
+      (branchFilter === "all" || r.branch === branchFilter) &&
+      (!fromDateFilter || (createdAt && createdAt >= new Date(`${fromDateFilter}T00:00:00`)));
   });
 
   // Receiver customers (created per-shipment) must never leak into a
   // shipper portal — non-admin roles only see their own account record.
   const visibleCustomers = userRole === "admin"
     ? filteredCustomers
-    : filteredCustomers.filter((customer) => isOwnShipperRecord(customer, currentShipper));
+    : filteredCustomers.filter((customer) => {
+        const isOwn = isOwnShipperRecord(customer, currentShipper);
+        if (!isOwn) {
+          console.log("[CustomersPage] Filtered out non-own shipper:", customer.email, customer._docId, customer.accNum);
+        }
+        return isOwn;
+      });
 
   // ── Create shipper: Firebase Auth (secondary) + Firestore ──────────────────
   const handleAddShipper = async (e) => {
@@ -148,6 +193,15 @@ export default function CustomersPage() {
     setEditCust(null);
   };
 
+  const handleStatusChange = async (shipper, status) => {
+    try {
+      await updateCustomer(shipper._docId, { status });
+      setPortalError("");
+    } catch (error) {
+      setPortalError(error.message || "Could not update shipper status.");
+    }
+  };
+
   return (
     <div className="relative space-y-6 p-5 lg:p-8">
 
@@ -179,9 +233,15 @@ export default function CustomersPage() {
       )}
 
       {/* ── Table ── */}
+      {portalError && (
+        <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />
+          {portalError}
+        </div>
+      )}
       <TableShell
         title={userRole === "admin" ? "Shipper & Merchant Directory" : "My Merchant Account"}
-        subtitle={userRole === "admin" ? "Manage onboarded merchants — create Firebase login credentials & view COD balances" : "View your account details"}
+        subtitle={userRole === "admin" ? "Manage shipper accounts, bookings, status and COD balances" : "View your account details"}
         actions={
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => exportToCSV(
@@ -200,8 +260,50 @@ export default function CustomersPage() {
         }
         searchValue={searchValue}
         onSearchChange={(e) => setSearchValue(e.target.value)}
-        searchPlaceholder="Search by name, email, account #, city..."
-        columns={["Shipper", "Account #", "Email", "Phone", "City", "Orders", "COD Balance", "Actions"]}
+        searchPlaceholder="Search by ID, name, brand, email, phone..."
+        filters={
+          userRole === "admin" && (
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={cityFilter}
+                onChange={(e) => setCityFilter(e.target.value)}
+                aria-label="Filter by city"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+              >
+                <option value="all">All cities</option>
+                {cities.map((cityName) => <option key={cityName} value={cityName}>{cityName}</option>)}
+              </select>
+              <select
+                value={branchFilter}
+                onChange={(e) => setBranchFilter(e.target.value)}
+                aria-label="Filter by branch"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+              >
+                <option value="all">All branches</option>
+                {branches.map((branchName) => <option key={branchName} value={branchName}>{branchName}</option>)}
+              </select>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="Filter by shipper status"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+              >
+                <option value="all">All statuses</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+              <input
+                type="date"
+                value={fromDateFilter}
+                onChange={(e) => setFromDateFilter(e.target.value)}
+                aria-label="Filter shippers created from date"
+                title="From date"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600"
+              />
+            </div>
+          )
+        }
+        columns={["Shipper", "Account #", "Brand", "Email", "Phone", "CNIC", "Bank IBAN", "Sales Person", "Branch / City", "Status", "Orders", "COD Balance", "Actions"]}
         rows={visibleCustomers}
         renderRow={(r) => (
           <tr key={r._docId || r.email} className="border-b border-slate-50 hover:bg-slate-50/60 transition-colors">
@@ -218,13 +320,48 @@ export default function CustomersPage() {
                 #{r.accNum || "—"}
               </span>
             </td>
+            <td className="py-3.5 text-slate-600 text-sm pr-4">{r.brandName || r.company || "—"}</td>
             <td className="py-3.5 text-slate-500 text-xs pr-4 font-mono">{r.email || "—"}</td>
             <td className="py-3.5 text-slate-500 text-sm pr-4">{r.phone || "—"}</td>
-            <td className="py-3.5 text-slate-500 text-sm pr-4">{r.city || "—"}</td>
+            <td className="py-3.5 text-slate-500 text-xs pr-4 font-mono">{r.cnic || r.customerCNIC || "—"}</td>
+            <td className="py-3.5 text-slate-500 text-xs pr-4 font-mono">{r.bankIBN || r.bankIban || "—"}</td>
+            <td className="py-3.5 text-slate-500 text-xs pr-4">{r.salesPerson || "—"}</td>
+            <td className="py-3.5 text-slate-500 text-sm pr-4">{r.branch || r.city || "—"}</td>
+            <td className="py-3.5 pr-4">
+              {userRole === "admin" && r._docId ? (
+                <select
+                  aria-label={`Status for ${r.name || "shipper"}`}
+                  value={String(r.status || "Active").toLowerCase() === "inactive" ? "Inactive" : "Active"}
+                  onChange={(e) => handleStatusChange(r, e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
+                >
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              ) : (
+                <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  String(r.status || "Active").toLowerCase() === "inactive"
+                    ? "bg-slate-100 text-slate-600"
+                    : "bg-emerald-50 text-emerald-700"
+                }`}>
+                  {r.status || "Active"}
+                </span>
+              )}
+            </td>
             <td className="py-3.5 text-slate-500 font-medium pr-4">{r.orders || 0}</td>
             <td className="py-3.5 font-bold text-emerald-700 pr-4">{r.cod || "Rs 0"}</td>
             <td className="py-3.5">
               <div className="flex items-center gap-1">
+                {userRole === "admin" && (
+                  <button
+                    onClick={() => setPreviewShipper(r)}
+                    className="p-1.5 rounded-lg text-emerald-700 hover:bg-emerald-50"
+                    title="Preview shipper portal (read-only)"
+                    aria-label={`Preview ${r.name || "shipper"} portal`}
+                  >
+                    <Monitor size={15} />
+                  </button>
+                )}
                 <button onClick={() => setSelectedCust(r)} className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-[#0A2342]" title="View">
                   <Eye size={15} />
                 </button>
@@ -349,6 +486,17 @@ export default function CustomersPage() {
             </div>
           </Card>
         </div>
+      )}
+
+      {previewShipper && (
+        <ShipperPortalPreview
+          shipper={previewShipper}
+          shipments={shipments}
+          pickups={pickups}
+          invoices={invoices}
+          tickets={tickets}
+          onClose={closePreview}
+        />
       )}
 
       {/* ── Edit Shipper Modal ── */}

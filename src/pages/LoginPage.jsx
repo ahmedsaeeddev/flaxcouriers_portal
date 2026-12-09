@@ -1,7 +1,7 @@
 import React, { useState, useContext } from "react";
-import { signInWithEmailAndPassword } from "firebase/auth";
-import { collection, query, where, getDocs } from "firebase/firestore";
-import { auth, db } from "../firebase/firebase";
+import { signInWithCustomToken, signInWithEmailAndPassword } from "firebase/auth";
+import { httpsCallable } from "firebase/functions";
+import { auth, functions } from "../firebase/firebase";
 import {
   Mail, Lock, Eye, EyeOff, ArrowRight, RefreshCcw,
   ShieldCheck, Sparkles, AlertCircle, Hash
@@ -15,13 +15,7 @@ import { AppContext } from "../context/AppContext";
 const isAdminEmail = (emailStr) => {
   if (!emailStr) return false;
   const e = emailStr.toLowerCase().trim();
-  return (
-    e.startsWith("admin") ||
-    e.startsWith("ops") ||
-    e === "admin@flaxcouriers.com" ||
-    e === "ops@flaxcouriers.com" ||
-    e.includes("admin")
-  );
+  return e === "admin@flaxcouriers.com" || e === "ops@flaxcouriers.com";
 };
 
 export default function LoginPage() {
@@ -35,25 +29,6 @@ export default function LoginPage() {
 
   const isEmail = (val) => val.includes("@");
 
-  const resolveEmail = async (val) => {
-    // If the user typed an email directly, use it
-    if (isEmail(val)) return val.trim().toLowerCase();
-
-    // Otherwise, treat it as account number — look up from Firestore customers collection
-    try {
-      const custRef = collection(db, "customers");
-      const q = query(custRef, where("accNum", "==", val.trim()));
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        const data = snap.docs[0].data();
-        if (data.email) return data.email.trim().toLowerCase();
-      }
-    } catch (e) {
-      console.error("Firestore lookup error:", e);
-    }
-    return null; // not found
-  };
-
   const submit = async (e) => {
     e.preventDefault();
     if (!userId.trim() || !password.trim()) {
@@ -64,18 +39,19 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const email = await resolveEmail(userId);
-
-      if (!email) {
-        setError("No account found with that User ID. Check your account number or use your email.");
-        setLoading(false);
-        return;
+      let user;
+      if (isEmail(userId)) {
+        const credential = await signInWithEmailAndPassword(auth, userId.trim().toLowerCase(), password);
+        user = credential.user;
+      } else {
+        const loginByAccount = httpsCallable(functions, "loginShipperByAccount");
+        const { data } = await loginByAccount({ accountNumber: userId.trim(), password });
+        const credential = await signInWithCustomToken(auth, data.token);
+        user = credential.user;
       }
 
-      await signInWithEmailAndPassword(auth, email, password);
-
       // Determine role: admin/ops email = admin portal, everyone else = client shipper
-      if (isAdminEmail(email)) {
+      if (isAdminEmail(user.email)) {
         setUserRole("admin");
       } else {
         setUserRole("client");
@@ -84,6 +60,10 @@ export default function LoginPage() {
     } catch (err) {
       setLoading(false);
       const codes = {
+        "functions/unauthenticated":
+          "Incorrect account number or password. Please try again.",
+        "functions/failed-precondition":
+          "Account-number login is temporarily unavailable. Please use your email or contact support.",
         "auth/user-not-found":
           "No account found. Check your account number or use your email.",
         "auth/wrong-password":
