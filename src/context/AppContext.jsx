@@ -3,12 +3,14 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   addDoc,
   setDoc,
   updateDoc,
   deleteDoc,
   writeBatch,
+  runTransaction,
   limit,
   orderBy,
   query,
@@ -64,6 +66,84 @@ const formatFullRupees = (val) => {
 };
 
 const parseAmount = (value) => Number(String(value || 0).replace(/[^\d.-]/g, "")) || 0;
+const isPostedPayment = (payment) =>
+  !["pending", "cancelled", "canceled", "void", "reversed", "rejected"]
+    .includes(String(payment?.status || "Posted").trim().toLowerCase());
+
+const isIssuedInvoice = (invoice) => {
+  const status = String(invoice.status || "").trim().toLowerCase();
+  if (["cancelled", "canceled", "void", "voided", "draft"].includes(status)) return false;
+  return status === "issued" || Boolean(invoice.issuedAt);
+};
+
+const getBillingOwnerFields = (source, customers) => {
+  const sourceId = String(source.shipperId || source.customerId || "");
+  const sourceAccount = String(source.shipperAccount || source.shipperAccNum || source.accountNumber || "");
+  const sourceEmail = String(source.shipperEmail || source.senderEmail || source.customerEmail || source.email || "")
+    .trim()
+    .toLowerCase();
+  const sourceName = String(source.customerName || source.cust || "").trim().toLowerCase();
+  const customer = (customers || []).find((item) =>
+    (sourceId && item._docId === sourceId) ||
+    (sourceAccount && String(item.accNum || "") === sourceAccount) ||
+    (sourceEmail && String(item.email || "").toLowerCase() === sourceEmail) ||
+    (sourceName && [item.name, item.company].some((name) => String(name || "").trim().toLowerCase() === sourceName))
+  );
+  const shipperId = sourceId || String(customer?._docId || "");
+  const shipperAccount = sourceAccount || String(customer?.accNum || "");
+  const shipperEmail = sourceEmail || String(customer?.email || "").trim().toLowerCase();
+  if (!shipperId && !shipperAccount && !shipperEmail) return null;
+  return {
+    shipperId,
+    shipperAccount,
+    shipperEmail,
+    shipperUid: String(source.shipperUid || source.customerUid || customer?.uid || ""),
+  };
+};
+
+const createInvoiceLedgerEntry = (invoice, invoiceId, customers, includeUnissued = false) => {
+  const owner = getBillingOwnerFields(invoice, customers);
+  if (!owner) return null;
+  const posted = isIssuedInvoice(invoice);
+  if (!posted && !includeUnissued) return null;
+  return {
+    sourceType: "invoice",
+    sourceId: invoiceId,
+    reference: String(invoice.invoiceNo || invoice.id || invoiceId),
+    description: "Issued invoice",
+    delta: posted ? parseAmount(invoice.netPayable ?? invoice.netTotal ?? invoice.amount) : 0,
+    codAmount: parseAmount(invoice.totalCODAmount ?? invoice.deliveredCOD),
+    deliveryCharges: parseAmount(invoice.deliveryCharges ?? invoice.totalDelivery),
+    status: posted ? "Posted" : "Voided",
+    occurredAt: invoice.issuedAt || invoice.invoiceDate || invoice.date || invoice.createdAt || Date.now(),
+    updatedAt: Date.now(),
+    ...owner,
+  };
+};
+
+const createPaymentLedgerEntry = (payment, paymentId, customers) => {
+  const owner = getBillingOwnerFields(payment, customers);
+  if (!owner) return null;
+  const posted = isPostedPayment(payment);
+  const amount = Math.abs(parseAmount(payment.amount));
+  const direction = payment.direction || "shipper_to_courier";
+  return {
+    sourceType: "payment",
+    sourceId: paymentId,
+    reference: String(payment.id || paymentId),
+    description: direction === "courier_to_shipper" ? "COD / account payout" : "Payment received",
+    amount,
+    delta: posted ? (direction === "courier_to_shipper" ? -amount : amount) : 0,
+    codAmount: 0,
+    deliveryCharges: 0,
+    direction,
+    paymentMethod: String(payment.paymentMethod || "Bank Transfer"),
+    status: posted ? "Posted" : "Voided",
+    occurredAt: payment.paymentDate || payment.createdAt || Date.now(),
+    updatedAt: Date.now(),
+    ...owner,
+  };
+};
 
 // Shipper customers are the accounts that own shipments (role client/shipper
 // or an account number). Receiver-only customers are excluded.
@@ -77,6 +157,50 @@ const findShipperCustomer = (customers, shipperId) =>
       isShipperCustomer(customer) &&
       String(customer._docId || "") === String(shipperId || "")
   ) || null;
+
+const createInvoiceSettlementPayment = (invoice, customers, payments) => {
+  const invoiceValue = parseAmount(invoice.netPayable ?? invoice.netTotal ?? invoice.amount);
+  const direction = invoiceValue >= 0 ? "courier_to_shipper" : "shipper_to_courier";
+  const invoiceIds = new Set(
+    [invoice._docId, invoice.id, invoice.invoiceNo].filter(Boolean).map(String)
+  );
+  const alreadyAllocated = (payments || []).reduce((total, payment) => {
+    if (!isPostedPayment(payment) || (payment.direction || "shipper_to_courier") !== direction) return total;
+    return total + (payment.invoiceAllocations || [])
+      .filter((allocation) => invoiceIds.has(String(allocation.invoiceId)))
+      .reduce((sum, allocation) => sum + Math.abs(parseAmount(allocation.amount)), 0);
+  }, 0);
+  const amount = Math.max(0, Math.abs(invoiceValue) - alreadyAllocated);
+  if (!amount) return null;
+
+  const customer = (customers || []).find((item) =>
+    item._docId === (invoice.shipperId || invoice.customerId) ||
+    (invoice.shipperAccount && item.accNum === invoice.shipperAccount) ||
+    (invoice.accountNumber && item.accNum === invoice.accountNumber)
+  );
+  const customerId = String(invoice.customerId || invoice.shipperId || customer?._docId || "");
+  const createdAt = Date.now();
+
+  return {
+    id: `PAY-${Math.floor(1000 + Math.random() * 8999)}`,
+    customerId,
+    customerName: invoice.customerName || invoice.cust || customer?.name || customer?.company || "Shipper",
+    amount,
+    paymentMethod: "Bank Transfer",
+    paymentDate: new Date().toISOString().split("T")[0],
+    reference: `Invoice ${invoice.invoiceNo || invoice.id || invoice._docId} marked paid`,
+    invoiceAllocations: [{
+      invoiceId: String(invoice._docId || invoice.id || invoice.invoiceNo),
+      amount,
+    }],
+    direction,
+    status: "Posted",
+    createdAt,
+    shipperId: String(invoice.shipperId || invoice.customerId || customer?._docId || ""),
+    shipperAccount: String(invoice.shipperAccount || invoice.accountNumber || customer?.accNum || ""),
+    shipperEmail: String(invoice.shipperEmail || customer?.email || "").toLowerCase(),
+  };
+};
 
 // A parcel belongs to a shipper when the shipment's sender account/email/name
 // matches the shipper customer record.
@@ -227,6 +351,9 @@ export function AppProvider({ children }) {
   const [rateCards, setRateCards] = useState([]);
   const [shipmentCharges, setShipmentCharges] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [billingLedger, setBillingLedger] = useState([]);
+  const [billingRequests, setBillingRequests] = useState([]);
+  const [parcelAdviceRequests, setParcelAdviceRequests] = useState([]);
   const [creditNotes, setCreditNotes] = useState([]);
   const [debitNotes, setDebitNotes] = useState([]);
   const [codSettlements, setCodSettlements] = useState([]);
@@ -366,6 +493,9 @@ export function AppProvider({ children }) {
           setRateCards([]);
           setShipmentCharges([]);
           setPayments([]);
+          setBillingLedger([]);
+          setBillingRequests([]);
+          setParcelAdviceRequests([]);
           setCreditNotes([]);
           setDebitNotes([]);
           setRiderSettlements([]);
@@ -456,6 +586,15 @@ export function AppProvider({ children }) {
             { field: "customerId", value: shipperDocId },
             { field: "accountNumber", value: accountNumber },
           ], setInvoices);
+          subscribeOwnedCollection("billingLedger", [
+            ...ownerCriteria("shipperEmail", "shipperUid", "shipperAccount", "shipperId"),
+          ], setBillingLedger);
+          subscribeOwnedCollection("billingRequests", [
+            ...ownerCriteria("shipperEmail", "shipperUid", "shipperAccount", "shipperId"),
+          ], setBillingRequests);
+          subscribeOwnedCollection("parcelAdviceRequests", [
+            ...ownerCriteria("shipperEmail", "shipperUid", "shipperAccount", "shipperId"),
+          ], setParcelAdviceRequests);
           subscribeOwnedCollection("shipmentCharges", [
             ...ownerCriteria("shipperEmail", "shipperUid", "shipperAccount", "shipperId"),
           ], setShipmentCharges);
@@ -676,6 +815,36 @@ export function AppProvider({ children }) {
             collection(db, "payments"),
             (snap) => {
               setPayments(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            collection(db, "billingLedger"),
+            (snap) => {
+              setBillingLedger(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            collection(db, "billingRequests"),
+            (snap) => {
+              setBillingRequests(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
+            },
+            onError
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            collection(db, "parcelAdviceRequests"),
+            (snap) => {
+              setParcelAdviceRequests(snap.docs.map((d) => ({ _docId: d.id, ...d.data() })));
             },
             onError
           )
@@ -2307,6 +2476,9 @@ export function AppProvider({ children }) {
       });
     }
 
+    const invoiceShipper = customers.find((customer) =>
+      customer._docId === invoiceData.shipperId || customer.accNum === invoiceData.shipperAccount
+    );
     const newInvoice = {
       id,
       cust: invoiceData.cust,
@@ -2317,9 +2489,8 @@ export function AppProvider({ children }) {
       ...(invoiceData.shipperId ? {
         shipperId: invoiceData.shipperId,
         shipperAccount: invoiceData.shipperAccount || "",
-        shipperEmail: customers.find((customer) =>
-          customer._docId === invoiceData.shipperId || customer.accNum === invoiceData.shipperAccount
-        )?.email?.toLowerCase() || "",
+        shipperEmail: invoiceShipper?.email?.toLowerCase() || "",
+        shipperUid: invoiceShipper?.uid || "",
         deliveredParcelCount: Number(invoiceData.deliveredParcelCount) || 0,
         totalDeliveredParcelCount: Number(invoiceData.totalDeliveredParcelCount) || 0,
         totalCODAmount: Number(invoiceData.totalCODAmount) || 0,
@@ -2336,7 +2507,12 @@ export function AppProvider({ children }) {
         dueDate: new Date(Date.now() + (settings.defaultPaymentTerms || 15) * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
       } : {}),
     };
-    await addDoc(collection(db, "invoices"), newInvoice);
+    const invoiceRef = doc(collection(db, "invoices"));
+    const batch = writeBatch(db);
+    batch.set(invoiceRef, newInvoice);
+    const ledgerEntry = createInvoiceLedgerEntry(newInvoice, invoiceRef.id, customers);
+    if (ledgerEntry) batch.set(doc(db, "billingLedger", `invoice_${invoiceRef.id}`), ledgerEntry);
+    await batch.commit();
     await addNotification(`Generated Invoice ${id} for ${invoiceData.cust}`);
     await logActivity({
       actionType: "CREATE",
@@ -2352,7 +2528,17 @@ export function AppProvider({ children }) {
     if (userRole !== "admin") throw new Error("Only an admin can update invoice status.");
     const invoice = invoices.find((i) => i.id === id);
     if (!invoice || !invoice._docId) return;
-    await updateDoc(doc(db, "invoices", invoice._docId), { status });
+    const updatedInvoice = { ...invoice, status };
+    const batch = writeBatch(db);
+    batch.update(doc(db, "invoices", invoice._docId), { status });
+    const ledgerEntry = createInvoiceLedgerEntry(
+      updatedInvoice,
+      invoice._docId,
+      customers,
+      isIssuedInvoice(invoice) || isIssuedInvoice(updatedInvoice)
+    );
+    if (ledgerEntry) batch.set(doc(db, "billingLedger", `invoice_${invoice._docId}`), ledgerEntry);
+    await batch.commit();
     await addNotification(`Invoice ${id} updated to ${status}`);
     await logActivity({
       actionType: "UPDATE",
@@ -2367,12 +2553,22 @@ export function AppProvider({ children }) {
     if (userRole !== "admin") throw new Error("Only an admin can approve invoices.");
     const invoice = invoices.find((i) => i.id === id);
     if (!invoice || !invoice._docId) return;
-    await updateDoc(doc(db, "invoices", invoice._docId), {
+    const updatedInvoice = { ...invoice, approvalStatus: "Approved", status: "Posted" };
+    const batch = writeBatch(db);
+    batch.update(doc(db, "invoices", invoice._docId), {
       approvalStatus: "Approved",
       approvedBy: currentUser?.email || "admin",
       approvedAt: Date.now(),
       status: "Posted",
     });
+    const ledgerEntry = createInvoiceLedgerEntry(
+      updatedInvoice,
+      invoice._docId,
+      customers,
+      isIssuedInvoice(invoice) || isIssuedInvoice(updatedInvoice)
+    );
+    if (ledgerEntry) batch.set(doc(db, "billingLedger", `invoice_${invoice._docId}`), ledgerEntry);
+    await batch.commit();
     await addNotification(`Invoice ${id} approved and posted`);
     await logActivity({
       actionType: "APPROVE",
@@ -2390,11 +2586,16 @@ export function AppProvider({ children }) {
     if (invoice.approvalStatus !== "Approved") {
       throw new Error("Invoice must be approved before issuing");
     }
-    await updateDoc(doc(db, "invoices", invoice._docId), {
+    const updatedInvoice = { ...invoice, status: "Issued", issuedAt: Date.now() };
+    const batch = writeBatch(db);
+    batch.update(doc(db, "invoices", invoice._docId), {
       status: "Issued",
-      issuedAt: Date.now(),
+      issuedAt: updatedInvoice.issuedAt,
       issuedBy: currentUser?.email || "admin",
     });
+    const ledgerEntry = createInvoiceLedgerEntry(updatedInvoice, invoice._docId, customers, true);
+    if (ledgerEntry) batch.set(doc(db, "billingLedger", `invoice_${invoice._docId}`), ledgerEntry);
+    await batch.commit();
     await addNotification(`Invoice ${id} issued`);
     await logActivity({
       actionType: "ISSUE",
@@ -2406,25 +2607,18 @@ export function AppProvider({ children }) {
   };
 
   const deleteInvoice = async (id) => {
+    if (userRole !== "admin") throw new Error("Only an admin can delete invoices.");
     const invoice = invoices.find((i) => i.id === id || i._docId === id);
-    if (userRole !== "admin") {
-      // Non-admin users may only delete invoices that belong to their own account
-      const selfKey = String(currentShipper?._docId || currentShipper?.accNum || "");
-      const selfAcc = String(currentShipper?.accNum || "").trim();
-      const selfNames = [currentShipper?.name, currentShipper?.company]
-        .map((name) => String(name || "").trim().toLowerCase())
-        .filter(Boolean);
-      const belongs =
-        (invoice?.shipperId && selfKey && String(invoice.shipperId) === selfKey) ||
-        (invoice?.shipperAccount && selfAcc && String(invoice.shipperAccount).trim() === selfAcc) ||
-        selfNames.includes(String(invoice?.cust || "").trim().toLowerCase());
-      if (!invoice || !belongs) {
-        throw new Error("You can only delete your own invoices.");
-      }
-    }
     if (invoice && invoice._docId) {
       const batch = writeBatch(db);
       batch.delete(doc(db, "invoices", invoice._docId));
+      const ledgerEntry = createInvoiceLedgerEntry(
+        { ...invoice, status: "Voided" },
+        invoice._docId,
+        customers,
+        true
+      );
+      if (ledgerEntry) batch.set(doc(db, "billingLedger", `invoice_${invoice._docId}`), ledgerEntry);
       invoiceParcels
         .filter((link) => link.invoiceId === invoice._docId || link.invoiceId === invoice.id)
         .forEach((link) => {
@@ -2463,6 +2657,8 @@ export function AppProvider({ children }) {
       Object.entries({
         ...invoiceData,
         ...shipperOwnerFields,
+        status: invoiceData.status || "Issued",
+        issuedAt: invoiceData.issuedAt || Date.now(),
         invoiceNo: invoiceData.invoiceNo,
         parcelIds,
         totalParcels: selectedParcels.length,
@@ -2474,6 +2670,8 @@ export function AppProvider({ children }) {
     );
 
     batch.set(invoiceRef, newInvoice);
+    const ledgerEntry = createInvoiceLedgerEntry(newInvoice, invoiceRef.id, customers);
+    if (ledgerEntry) batch.set(doc(db, "billingLedger", `invoice_${invoiceRef.id}`), ledgerEntry);
 
     // Link parcels to invoice so they are excluded from the next invoice
     selectedParcels.forEach((parcel) => {
@@ -2540,6 +2738,21 @@ export function AppProvider({ children }) {
         updatedAt: new Date().toISOString(),
       }).filter(([, value]) => value !== undefined)
     ));
+    const updatedInvoice = {
+      ...latestInvoice,
+      ...invoiceData,
+      ...shipperOwnerFields,
+      parcelIds,
+      totalParcels: selectedParcels.length,
+      parcelCount: selectedParcels.length,
+    };
+    const ledgerEntry = createInvoiceLedgerEntry(
+      updatedInvoice,
+      docId,
+      customers,
+      isIssuedInvoice(latestInvoice) || isIssuedInvoice(updatedInvoice)
+    );
+    if (ledgerEntry) batch.set(doc(db, "billingLedger", `invoice_${docId}`), ledgerEntry);
 
     const existingLinks = invoiceParcels.filter((ip) => ip.invoiceId === docId || ip.invoiceId === invoiceId || ip.invoiceId === invoice?.id);
     existingLinks.forEach((link) => {
@@ -2578,15 +2791,75 @@ export function AppProvider({ children }) {
     const invoice = invoices.find((inv) => inv._docId === invoiceId || inv.id === invoiceId);
     if (!invoice) return;
 
-    await updateDoc(doc(db, "invoices", invoice._docId || invoice.id), {
+    const previousStatus = String(invoice.paymentStatus || invoice.status || "").toLowerCase();
+    if (previousStatus === "paid" && String(paymentStatus).toLowerCase() !== "paid") {
+      throw new Error("Paid invoices cannot be reopened; use a credit or debit note for adjustments.");
+    }
+    if (String(paymentStatus).toLowerCase() === "paid" && !isIssuedInvoice(invoice)) {
+      throw new Error("Issue the invoice before marking it paid.");
+    }
+
+    const batch = writeBatch(db);
+    if (String(paymentStatus).toLowerCase() === "paid" && previousStatus !== "paid") {
+      const settlementPayment = createInvoiceSettlementPayment(invoice, customers, payments);
+      if (settlementPayment) {
+        const paymentDocId = `invoice_settlement_${invoice._docId || invoice.id}`;
+        const paymentRef = doc(db, "payments", paymentDocId);
+        batch.set(paymentRef, settlementPayment);
+        const ledgerEntry = createPaymentLedgerEntry(settlementPayment, paymentDocId, customers);
+        if (ledgerEntry) batch.set(doc(db, "billingLedger", `payment_${paymentDocId}`), ledgerEntry);
+      }
+    }
+    batch.update(doc(db, "invoices", invoice._docId || invoice.id), {
       paymentStatus,
       updatedAt: new Date().toISOString(),
     });
+    await batch.commit();
     await addNotification(`Invoice ${invoice.invoiceNo} marked as ${paymentStatus}`);
   };
 
   const bulkInvoiceAction = async (invoiceIds, action) => {
     if (userRole !== "admin") throw new Error("Only an admin can perform bulk invoice actions.");
+    if (action === "mark_paid") {
+      const uniqueIds = [...new Set(invoiceIds)];
+      const selectedInvoices = uniqueIds
+        .map((id) => invoices.find((inv) => inv._docId === id || inv.id === id))
+        .filter((invoice) => invoice && String(invoice.paymentStatus || invoice.status || "").toLowerCase() !== "paid");
+      if (selectedInvoices.some((invoice) => !isIssuedInvoice(invoice))) {
+        throw new Error("Issue all selected invoices before marking them paid.");
+      }
+      let updatedCount = 0;
+      for (let start = 0; start < uniqueIds.length; start += 100) {
+        const batch = writeBatch(db);
+        let batchCount = 0;
+        uniqueIds.slice(start, start + 100).forEach((id) => {
+          const invoice = invoices.find((inv) => inv._docId === id || inv.id === id);
+          if (!invoice) return;
+          const previousStatus = String(invoice.paymentStatus || invoice.status || "").toLowerCase();
+          if (previousStatus === "paid") return;
+          const settlementPayment = createInvoiceSettlementPayment(invoice, customers, payments);
+          if (settlementPayment) {
+            const paymentDocId = `invoice_settlement_${invoice._docId || invoice.id}`;
+            const paymentRef = doc(db, "payments", paymentDocId);
+            batch.set(paymentRef, settlementPayment);
+            const ledgerEntry = createPaymentLedgerEntry(settlementPayment, paymentDocId, customers);
+            if (ledgerEntry) batch.set(doc(db, "billingLedger", `payment_${paymentDocId}`), ledgerEntry);
+          }
+          batch.update(doc(db, "invoices", invoice._docId || invoice.id), {
+            paymentStatus: "Paid",
+            updatedAt: new Date().toISOString(),
+          });
+          batchCount++;
+        });
+        if (batchCount > 0) {
+          await batch.commit();
+          updatedCount += batchCount;
+        }
+      }
+      if (updatedCount > 0) await addNotification(`${updatedCount} invoice(s) updated`);
+      return;
+    }
+
     const batch = writeBatch(db);
     let count = 0;
 
@@ -2596,17 +2869,20 @@ export function AppProvider({ children }) {
 
       if (action === "delete") {
         batch.delete(doc(db, "invoices", invoice._docId || invoice.id));
+        const ledgerEntry = createInvoiceLedgerEntry(
+          { ...invoice, status: "Voided" },
+          invoice._docId || invoice.id,
+          customers,
+          true
+        );
+        if (ledgerEntry) {
+          batch.set(doc(db, "billingLedger", `invoice_${invoice._docId || invoice.id}`), ledgerEntry);
+        }
         invoiceParcels
           .filter((link) => link.invoiceId === invoice._docId || link.invoiceId === invoice.id)
           .forEach((link) => {
             if (link._docId) batch.delete(doc(db, "invoiceParcels", link._docId));
           });
-        count++;
-      } else if (action === "mark_paid") {
-        batch.update(doc(db, "invoices", invoice._docId || invoice.id), {
-          paymentStatus: "Paid",
-          updatedAt: new Date().toISOString(),
-        });
         count++;
       }
     });
@@ -2795,19 +3071,36 @@ export function AppProvider({ children }) {
 
   // Payments
   const addPayment = async (paymentData) => {
+    if (userRole !== "admin") throw new Error("Only an admin can record a finance payment.");
+    const customer = customers.find((item) => item._docId === paymentData.customerId);
+    if (!customer) throw new Error("Select a valid shipper account.");
+    const amount = Math.abs(parseFloat(paymentData.amount) || 0);
+    if (!amount) throw new Error("Payment amount must be greater than zero.");
+    const direction = paymentData.direction === "courier_to_shipper"
+      ? "courier_to_shipper"
+      : "shipper_to_courier";
     const newPayment = {
       id: "PAY-" + Math.floor(1000 + Math.random() * 8999),
       customerId: paymentData.customerId,
       customerName: paymentData.customerName,
-      amount: parseFloat(paymentData.amount) || 0,
+      amount,
       paymentMethod: paymentData.paymentMethod || "Bank Transfer",
       paymentDate: paymentData.paymentDate || new Date().toISOString().split("T")[0],
       reference: paymentData.reference || "",
       invoiceAllocations: paymentData.invoiceAllocations || [],
+      direction,
       status: "Posted",
       createdAt: Date.now(),
+      shipperId: customer._docId,
+      shipperAccount: String(customer.accNum || ""),
+      shipperEmail: String(customer.email || "").toLowerCase(),
     };
-    await addDoc(collection(db, "payments"), newPayment);
+    const paymentRef = doc(collection(db, "payments"));
+    const batch = writeBatch(db);
+    batch.set(paymentRef, newPayment);
+    const ledgerEntry = createPaymentLedgerEntry(newPayment, paymentRef.id, customers);
+    if (ledgerEntry) batch.set(doc(db, "billingLedger", `payment_${paymentRef.id}`), ledgerEntry);
+    await batch.commit();
     await logActivity({
       actionType: "CREATE",
       objectType: "Payment",
@@ -2816,6 +3109,243 @@ export function AppProvider({ children }) {
       details: newPayment,
     });
     return newPayment;
+  };
+
+  const submitBillingRequest = async (requestData) => {
+    if (userRole !== "client") throw new Error("Only shipper accounts can submit billing requests.");
+    if (!currentShipper?._docId || !currentUser?.uid || !currentUser?.email) {
+      throw new Error("Your shipper account could not be verified. Please sign in again.");
+    }
+    const amount = Number(requestData.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000000) {
+      throw new Error("Enter an amount greater than zero.");
+    }
+    if (!["shipper_payment", "payout_request"].includes(requestData.requestType)) {
+      throw new Error("Select a valid request type.");
+    }
+    const allowedMethods = ["Bank Transfer", "Cash", "Cheque", "Online Payment", "Wallet"];
+    if (!allowedMethods.includes(requestData.paymentMethod)) {
+      throw new Error("Select a valid payment method.");
+    }
+    const requestRef = doc(collection(db, "billingRequests"));
+    await setDoc(requestRef, {
+      shipperId: currentShipper._docId,
+      shipperAccount: String(currentShipper.accNum || ""),
+      shipperEmail: String(currentShipper.email || currentUser.email).trim(),
+      shipperUid: currentUser.uid,
+      customerName: String(currentShipper.company || currentShipper.name || "Shipper"),
+      requestType: requestData.requestType,
+      amount: Math.round(amount * 100) / 100,
+      paymentMethod: requestData.paymentMethod,
+      reference: String(requestData.reference || "").trim().slice(0, 120),
+      note: String(requestData.note || "").trim().slice(0, 500),
+      status: "Pending",
+      requestedAt: Date.now(),
+    });
+    return { requestId: requestRef.id };
+  };
+
+  const reviewBillingRequest = async (requestId, decision) => {
+    if (userRole !== "admin") throw new Error("Only an admin can review billing requests.");
+    if (!["Approved", "Rejected"].includes(decision)) {
+      throw new Error("Decision must be Approved or Rejected.");
+    }
+    const requestRef = doc(db, "billingRequests", requestId);
+    const paymentRef = doc(db, "payments", `billing_request_${requestId}`);
+    await runTransaction(db, async (transaction) => {
+      const requestSnapshot = await transaction.get(requestRef);
+      if (!requestSnapshot.exists()) throw new Error("Billing request was not found.");
+      const billingRequest = requestSnapshot.data();
+      if (billingRequest.status !== "Pending") {
+        throw new Error("This billing request has already been reviewed.");
+      }
+
+      const reviewedAt = Date.now();
+      transaction.update(requestRef, {
+        status: decision,
+        reviewedAt,
+        reviewedBy: currentUser?.email || "",
+        paymentId: decision === "Approved" ? paymentRef.id : "",
+      });
+
+      if (decision === "Approved") {
+        const direction = billingRequest.requestType === "payout_request"
+          ? "courier_to_shipper"
+          : "shipper_to_courier";
+        const payment = {
+          id: paymentRef.id,
+          customerId: billingRequest.shipperId,
+          customerName: billingRequest.customerName,
+          amount: billingRequest.amount,
+          paymentMethod: billingRequest.paymentMethod,
+          paymentDate: new Date().toISOString().slice(0, 10),
+          reference: billingRequest.reference || `Billing request ${requestId}`,
+          invoiceAllocations: [],
+          direction,
+          source: "billing_request",
+          billingRequestId: requestId,
+          status: "Posted",
+          createdAt: reviewedAt,
+          createdBy: currentUser?.email || "",
+          shipperId: billingRequest.shipperId,
+          shipperAccount: billingRequest.shipperAccount || "",
+          shipperEmail: billingRequest.shipperEmail || "",
+          shipperUid: billingRequest.shipperUid || "",
+        };
+        transaction.set(paymentRef, payment);
+        const ledgerEntry = createPaymentLedgerEntry(payment, paymentRef.id, customers);
+        if (ledgerEntry) {
+          transaction.set(doc(db, "billingLedger", `payment_${paymentRef.id}`), ledgerEntry);
+        }
+      }
+    });
+    return { requestId, decision };
+  };
+
+  const submitParcelAdviceRequest = async (requestData) => {
+    if (userRole !== "client") throw new Error("Only shipper accounts can submit parcel advice.");
+    if (!currentShipper?._docId || !currentUser?.uid || !currentUser?.email) {
+      throw new Error("Your shipper account could not be verified. Please sign in again.");
+    }
+
+    const submittedTrackingIds = (Array.isArray(requestData.trackingIds) ? requestData.trackingIds : [])
+      .map((trackingId) => String(trackingId || "").trim())
+      .filter(Boolean);
+    if (submittedTrackingIds.some((trackingId) => trackingId.length > 64)) {
+      throw new Error("Each tracking ID must be 64 characters or fewer.");
+    }
+    const uniqueTrackingIds = new Map();
+    submittedTrackingIds.forEach((trackingId) => {
+      const key = trackingId.toUpperCase();
+      if (!uniqueTrackingIds.has(key)) uniqueTrackingIds.set(key, trackingId);
+    });
+    const trackingIds = [...uniqueTrackingIds.values()];
+    if (trackingIds.length < 1 || trackingIds.length > 50) {
+      throw new Error("Enter between 1 and 50 tracking IDs.");
+    }
+    const allowedActions = ["Redeliver", "Return to sender", "Hold at branch", "Change delivery address", "Other"];
+    if (!allowedActions.includes(requestData.requestedAction)) {
+      throw new Error("Select a valid parcel action.");
+    }
+    const instructions = String(requestData.instructions || "").trim();
+    if (!instructions || instructions.length > 1000) {
+      throw new Error("Enter instructions for the admin (up to 1,000 characters).");
+    }
+
+    const requestRef = doc(collection(db, "parcelAdviceRequests"));
+    await setDoc(requestRef, {
+      shipperId: currentShipper._docId,
+      shipperAccount: String(currentShipper.accNum || ""),
+      shipperEmail: String(currentShipper.email || currentUser.email).trim(),
+      shipperUid: currentUser.uid,
+      customerName: String(currentShipper.company || currentShipper.name || "Shipper"),
+      trackingIds,
+      requestedAction: requestData.requestedAction,
+      instructions,
+      status: "Pending",
+      requestedAt: Date.now(),
+    });
+    return { requestId: requestRef.id };
+  };
+
+  const reviewParcelAdviceRequest = async (requestId, status, adminNote = "") => {
+    if (userRole !== "admin") throw new Error("Only an admin can review parcel advice.");
+    if (!["In Progress", "Completed", "Rejected"].includes(status)) {
+      throw new Error("Select a valid parcel advice status.");
+    }
+    const note = String(adminNote || "").trim();
+    if (note.length > 500) throw new Error("Admin note must be 500 characters or fewer.");
+
+    const requestRef = doc(db, "parcelAdviceRequests", requestId);
+    await runTransaction(db, async (transaction) => {
+      const requestSnapshot = await transaction.get(requestRef);
+      if (!requestSnapshot.exists()) throw new Error("Parcel advice request was not found.");
+      const parcelAdviceRequest = requestSnapshot.data();
+      if (!["Pending", "In Progress"].includes(parcelAdviceRequest.status)) {
+        throw new Error("This parcel advice request is already closed.");
+      }
+
+      transaction.update(requestRef, {
+        status,
+        adminNote: note,
+        reviewedAt: Date.now(),
+        reviewedBy: currentUser?.email || "",
+      });
+    });
+    return { requestId, status };
+  };
+
+  const backfillBillingLedger = async () => {
+    if (userRole !== "admin") throw new Error("Only an admin can sync the billing ledger.");
+    const entries = [];
+    let skippedInvoiceCount = 0;
+    let skippedPaymentCount = 0;
+    const [invoiceSnapshot, paymentSnapshot, customerSnapshot, ledgerSnapshot] = await Promise.all([
+      getDocs(collection(db, "invoices")),
+      getDocs(collection(db, "payments")),
+      getDocs(collection(db, "customers")),
+      getDocs(collection(db, "billingLedger")),
+    ]);
+    const sourceInvoices = invoiceSnapshot.docs.map((snapshot) => ({
+      _docId: snapshot.id,
+      ...snapshot.data(),
+    }));
+    const sourcePayments = paymentSnapshot.docs.map((snapshot) => ({
+      _docId: snapshot.id,
+      ...snapshot.data(),
+    }));
+    const sourceCustomers = customerSnapshot.docs.map((snapshot) => ({
+      _docId: snapshot.id,
+      ...snapshot.data(),
+    }));
+    const existingEntries = ledgerSnapshot.docs.map((snapshot) => ({
+      _docId: snapshot.id,
+      ...snapshot.data(),
+    }));
+
+    sourceInvoices.forEach((invoice) => {
+      const invoiceId = invoice._docId || invoice.id;
+      if (!invoiceId) {
+        skippedInvoiceCount++;
+        return;
+      }
+      const hasExistingEntry = existingEntries.some(
+        (entry) => entry.sourceType === "invoice" && String(entry.sourceId) === String(invoiceId)
+      );
+      if (!isIssuedInvoice(invoice) && !hasExistingEntry) return;
+      const ledgerEntry = createInvoiceLedgerEntry(invoice, invoiceId, sourceCustomers, hasExistingEntry);
+      if (ledgerEntry) entries.push([`invoice_${invoiceId}`, ledgerEntry]);
+      else if (isIssuedInvoice(invoice)) skippedInvoiceCount++;
+    });
+    sourcePayments.forEach((payment) => {
+      const paymentId = payment._docId || payment.id;
+      if (!paymentId) {
+        skippedPaymentCount++;
+        return;
+      }
+      const hasExistingEntry = existingEntries.some(
+        (entry) => entry.sourceType === "payment" && String(entry.sourceId) === String(paymentId)
+      );
+      if (!isPostedPayment(payment) && !hasExistingEntry) return;
+      const ledgerEntry = createPaymentLedgerEntry(payment, paymentId, sourceCustomers);
+      if (ledgerEntry) entries.push([`payment_${paymentId}`, ledgerEntry]);
+      else if (isPostedPayment(payment)) skippedPaymentCount++;
+    });
+
+    for (let start = 0; start < entries.length; start += 200) {
+      const batch = writeBatch(db);
+      entries.slice(start, start + 200).forEach(([entryId, entry]) => {
+        batch.set(doc(db, "billingLedger", entryId), entry);
+      });
+      await batch.commit();
+    }
+
+    return {
+      invoiceCount: sourceInvoices.length,
+      paymentCount: sourcePayments.length,
+      skippedInvoiceCount,
+      skippedPaymentCount,
+    };
   };
 
   // Credit Notes
@@ -3226,6 +3756,9 @@ export function AppProvider({ children }) {
         rateCards,
         shipmentCharges,
         payments,
+        billingLedger,
+        billingRequests,
+        parcelAdviceRequests,
         creditNotes,
         debitNotes,
         codSettlements,
@@ -3277,6 +3810,11 @@ export function AppProvider({ children }) {
         createShipmentCharge,
         updateShipmentCharge,
         addPayment,
+        submitBillingRequest,
+        reviewBillingRequest,
+        submitParcelAdviceRequest,
+        reviewParcelAdviceRequest,
+        backfillBillingLedger,
         addCreditNote,
         addDebitNote,
         updateCreditNoteStatus,

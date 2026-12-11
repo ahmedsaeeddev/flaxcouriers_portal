@@ -127,8 +127,16 @@ export default function SignupRequestsPage() {
       )}
 
       {loading ? (
-        <div className="flex items-center justify-center py-20 text-slate-400 gap-2">
-          <RefreshCcw size={18} className="animate-spin" /> Loading requests…
+        <div className="flex flex-col items-center justify-center py-20 text-slate-400 gap-3">
+          <div className="w-64">
+            <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden mb-2">
+              <div 
+                className="h-full bg-[#F4C430] animate-pulse"
+                style={{ width: '55%' }}
+              />
+            </div>
+            <p className="text-center text-sm">Loading requests... 55%</p>
+          </div>
         </div>
       ) : filtered.length === 0 ? (
         <Card className="!p-12 text-center">

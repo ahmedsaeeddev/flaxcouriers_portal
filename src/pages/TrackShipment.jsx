@@ -62,17 +62,21 @@ export default function TrackShipment() {
     }, 600);
   };
 
-  // Perform initial search
+  // Perform initial search only if URL param or recent search is present
   useEffect(() => {
-    searchShipment(searchQuery);
-  }, [shipments]);
+    if (searchQuery && shipments.length > 0) {
+      searchShipment(searchQuery);
+    }
+  }, []);
 
   // Listen to Topbar search events
   useEffect(() => {
     const handleTopbarSearch = (e) => {
       const query = e.detail;
       setSearchQuery(query);
-      searchShipment(query);
+      if (shipments.length > 0) {
+        searchShipment(query);
+      }
     };
     window.addEventListener("fcs_track_search", handleTopbarSearch);
     return () => window.removeEventListener("fcs_track_search", handleTopbarSearch);
@@ -93,7 +97,9 @@ export default function TrackShipment() {
 
   const handleTrackSubmit = (e) => {
     e.preventDefault();
-    searchShipment(searchQuery);
+    if (shipments.length > 0) {
+      searchShipment(searchQuery);
+    }
   };
 
   // Lookup real rider from deliverySheets and thirdPartyRiders in Firestore
@@ -183,7 +189,7 @@ export default function TrackShipment() {
               <button
                 key={item}
                 type="button"
-                onClick={() => { setSearchQuery(item); searchShipment(item); }}
+                onClick={() => { setSearchQuery(item); if (shipments.length > 0) searchShipment(item); }}
                 className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 hover:bg-[#FDF3D3] hover:text-[#0A2342] transition"
               >
                 {item}
@@ -195,8 +201,15 @@ export default function TrackShipment() {
 
       {searchLoading ? (
         <Card className="p-8 text-center max-w-lg mx-auto flex flex-col items-center">
-          <div className="h-10 w-10 border-3 border-[#F4C430] border-t-transparent rounded-full animate-spin" />
-          <p className="mt-4 text-sm text-slate-500">Searching for shipment...</p>
+          <div className="w-64">
+            <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden mb-3">
+              <div 
+                className="h-full bg-[#F4C430] animate-pulse"
+                style={{ width: '60%' }}
+              />
+            </div>
+            <p className="text-sm text-slate-500">Searching for shipment... 60%</p>
+          </div>
         </Card>
       ) : hasSearched && !foundShipment ? (
         <Card className="p-8 text-center max-w-lg mx-auto flex flex-col items-center">

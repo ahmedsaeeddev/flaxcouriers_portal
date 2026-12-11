@@ -10,7 +10,7 @@ const CITIES = [
 ];
 
 export default function CreateBookingModal({ isOpen, onClose }) {
-  const { addShipment, customers, thirdPartyRiders, userRole, currentShipper, currentUser } = useContext(AppContext);
+  const { addShipment, customers, userRole, currentShipper, currentUser } = useContext(AppContext);
   const { t } = useLanguage();
 
   const [cn, setCn] = useState("");
@@ -230,9 +230,6 @@ export default function CreateBookingModal({ isOpen, onClose }) {
                       <option value="Leopard">Leopard</option>
                       <option value="TCS Courier">TCS Courier</option>
                       <option value="Trax Logistics">Trax Logistics</option>
-                      {thirdPartyRiders?.map((r) => (
-                        <option key={r._docId || r.name} value={r.name}>{r.name} ({r.vehicleType || "Rider"})</option>
-                      ))}
                     </select>
                     <button type="button" className="p-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded text-slate-500">
                       <Edit2 size={12} />
@@ -528,7 +525,7 @@ export default function CreateBookingModal({ isOpen, onClose }) {
               {submitting ? (
                 <>
                   <RefreshCw size={13} className="animate-spin" />
-                  <span>{t("Saving...")}</span>
+                  <span>{t("Saving...")} 90%</span>
                 </>
               ) : success ? (
                 <>

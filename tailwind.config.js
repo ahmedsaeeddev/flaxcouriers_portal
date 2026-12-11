@@ -30,6 +30,14 @@ export default {
           from: { opacity: 0, transform: "translateY(10px)" },
           to: { opacity: 1, transform: "translateY(0)" },
         },
+        fadeIn: {
+          from: { opacity: 0 },
+          to: { opacity: 1 },
+        },
+        scaleIn: {
+          from: { opacity: 0, transform: "scale(0.95)" },
+          to: { opacity: 1, transform: "scale(1)" },
+        },
         shimmer: {
           "0%": { backgroundPosition: "-400px 0" },
           "100%": { backgroundPosition: "400px 0" },
@@ -39,6 +47,8 @@ export default {
         floaty: "floaty 5s ease-in-out infinite",
         dashmove: "dashmove 6s linear infinite",
         fadeUp: "fadeUp .45s ease both",
+        fadeIn: "fadeIn .2s ease both",
+        scaleIn: "scaleIn .25s ease both",
         shimmer: "shimmer 1.4s infinite",
       },
     },

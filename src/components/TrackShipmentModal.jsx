@@ -227,8 +227,15 @@ export default function TrackShipmentModal({ isOpen, onClose, shipment, allShipm
             </div>
             {searchLoading ? (
               <div className="p-3.5 flex items-center justify-center gap-2 text-xs text-slate-500">
-                <div className="h-5 w-5 border-2 border-[#F4C430] border-t-transparent rounded-full animate-spin" />
-                <span>Searching...</span>
+                <div className="w-32">
+                  <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                    <div 
+                      className="h-full bg-[#F4C430] animate-pulse"
+                      style={{ width: '50%' }}
+                    />
+                  </div>
+                  <p className="text-center mt-1">Searching... 50%</p>
+                </div>
               </div>
             ) : (
               <div className="p-3.5 space-y-1.5 text-xs text-slate-800">

@@ -410,10 +410,6 @@ export default function ShipmentsPage({ go }) {
   };
 
   const handleDelete = (shipment) => {
-    if (shipment.status !== "Booked") {
-      alert("Only shipments with status 'Booked' can be deleted.");
-      return;
-    }
     setDeleteError("");
     setDeleteTarget(shipment);
   };
@@ -439,13 +435,6 @@ export default function ShipmentsPage({ go }) {
   };
 
   const handleBulkDelete = () => {
-    const nonBooked = selectedIds.filter(
-      (id) => baseShipments.find((s) => s.id === id)?.status !== "Booked"
-    );
-    if (nonBooked.length > 0) {
-      alert("Only shipments with status 'Booked' can be deleted. Please deselect non-Booked parcels and try again.");
-      return;
-    }
     setBulkDeleteError("");
     setBulkDeleteOpen(true);
   };
@@ -841,8 +830,15 @@ export default function ShipmentsPage({ go }) {
               {shipmentsLoading ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-slate-400">
-                    <RefreshCw size={22} className="mx-auto animate-spin text-slate-400 mb-2" />
-                    <p className="font-semibold">{t("Loading parcels...")}</p>
+                    <div className="w-64 mx-auto">
+                      <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden mb-2">
+                        <div 
+                          className="h-full bg-[#F4C430] animate-pulse"
+                          style={{ width: '75%' }}
+                        />
+                      </div>
+                      <p className="font-semibold">{t("Loading parcels...")} 75%</p>
+                    </div>
                   </td>
                 </tr>
               ) : filteredShipments.length === 0 ? (
@@ -1405,12 +1401,13 @@ export default function ShipmentsPage({ go }) {
         title="Delete Shipment"
         message={
           <>
-            Are you sure you want to delete shipment{" "}
-            <span className="font-mono font-bold text-[#0A2342]">{deleteTarget?.id}</span>?
+            Are you sure you want to delete{" "}
+            <span className="font-mono font-bold text-[#0A2342]">1 shipment</span>?
+            <span className="block mt-2 text-xs text-slate-500 font-mono">ID: {deleteTarget?.id}</span>
           </>
         }
         deleting={deletingShipment}
-        deletingText={`Deleting shipment ${deleteTarget?.id || ""}...`}
+        deletingText="Deleting shipment..."
         error={deleteError}
         onCancel={closeDeleteModal}
         onConfirm={confirmDelete}
@@ -1418,16 +1415,16 @@ export default function ShipmentsPage({ go }) {
 
       <DeleteConfirmModal
         open={bulkDeleteOpen}
-        title="Delete Selected Parcels"
+        title="Delete Selected Shipments"
         message={
           <>
             Are you sure you want to delete{" "}
-            <span className="font-mono font-bold text-[#0A2342]">{selectedIds.length} selected parcel(s)</span>?
+            <span className="font-mono font-bold text-[#0A2342]">{selectedIds.length} shipments</span>?
           </>
         }
         confirmLabel={`Delete (${selectedIds.length})`}
         deleting={bulkDeleting}
-        deletingText={`Deleting ${selectedIds.length} parcel(s)...`}
+        deletingText={`Deleting ${selectedIds.length} shipments...`}
         error={bulkDeleteError}
         onCancel={closeBulkDeleteModal}
         onConfirm={confirmBulkDelete}

@@ -168,6 +168,15 @@ export default function PublicTrackPage() {
               <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-blue-50 text-[#102642]"><Loader2 size={24} className="animate-spin" /></span>
               <h2 className="mt-4 font-display text-xl font-extrabold text-[#102642]">Finding your shipment</h2>
               <p className="mt-2 text-sm text-slate-600">We’re checking the tracking number now.</p>
+              <div className="mt-4 w-full max-w-xs mx-auto">
+                <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                  <div 
+                    className="h-full bg-amber-400 animate-pulse"
+                    style={{ width: '65%' }}
+                  />
+                </div>
+                <p className="text-xs text-slate-500 mt-2">65% complete</p>
+              </div>
             </motion.div>
           ) : lookupError ? (
             <motion.div key="lookup-error" initial={reduceMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={reduceMotion ? undefined : { opacity: 0, y: -8 }} transition={{ duration: reduceMotion ? 0 : 0.2 }} className="rounded-3xl border border-amber-200 bg-white p-8 text-center shadow-sm sm:p-12">

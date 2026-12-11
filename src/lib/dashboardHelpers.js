@@ -235,10 +235,12 @@ export const getVendorStats = (shipments, from, to, tplCouriers) => {
     }
   });
 
-  return Object.values(vendorMap).map((item) => ({
-    ...item,
-    deliveredPct: item.totalOrders > 0 ? (item.delivered / item.totalOrders) * 100 : 0,
-  }));
+  return Object.values(vendorMap)
+    .filter((item) => item.totalOrders > 0) // Only show vendors with actual shipments
+    .map((item) => ({
+      ...item,
+      deliveredPct: item.totalOrders > 0 ? (item.delivered / item.totalOrders) * 100 : 0,
+    }));
 };
 
 // ── COURIER PERFORMANCE & SLA ANALYSIS ─────────────────────────────────────────
@@ -283,23 +285,25 @@ export const getCourierSLAData = (shipments, from, to, tplCouriers, slaWeights, 
 
   const weights = slaWeights || { delivery: 0.6, return: 0.25, aging: 0.15 };
 
-  return Object.values(courierMap).map((item) => {
-    const deliveryRate = item.totalOrders > 0 ? (item.delivered / item.totalOrders) * 100 : 0;
-    const returnRate = item.totalOrders > 0 ? (item.returned / item.totalOrders) * 100 : 0;
-    const agingPenalty = item.totalOrders > 0 ? (item.agingCount / item.totalOrders) * 100 : 0;
-    const performanceScore =
-      weights.delivery * deliveryRate +
-      weights.return * (100 - returnRate) +
-      weights.aging * (100 - agingPenalty);
-    return {
-      ...item,
-      deliveryRate,
-      returnRate,
-      agingCount: item.agingCount,
-      agingPenalty,
-      performanceScore: Math.round(performanceScore),
-    };
-  });
+  return Object.values(courierMap)
+    .filter((item) => item.totalOrders > 0) // Only show couriers with actual shipments
+    .map((item) => {
+      const deliveryRate = item.totalOrders > 0 ? (item.delivered / item.totalOrders) * 100 : 0;
+      const returnRate = item.totalOrders > 0 ? (item.returned / item.totalOrders) * 100 : 0;
+      const agingPenalty = item.totalOrders > 0 ? (item.agingCount / item.totalOrders) * 100 : 0;
+      const performanceScore =
+        weights.delivery * deliveryRate +
+        weights.return * (100 - returnRate) +
+        weights.aging * (100 - agingPenalty);
+      return {
+        ...item,
+        deliveryRate,
+        returnRate,
+        agingCount: item.agingCount,
+        agingPenalty,
+        performanceScore: Math.round(performanceScore),
+      };
+    });
 };
 
 // ── AGING SUMMARY MATRIX ────────────────────────────────────────────────────────
@@ -338,10 +342,171 @@ export const getAgingSummary = (shipments, from, to, tplCouriers, agingBuckets, 
     agingMap[courierId][bucket]++;
   });
 
-  const rows = Array.from(courierIds).map((courierId) => ({
-    courierId,
-    buckets: agingMap[courierId] || {},
-  }));
+  const rows = Array.from(courierIds)
+    .filter((courierId) => agingMap[courierId]) // Only include couriers with actual aging data
+    .map((courierId) => ({
+      courierId,
+      buckets: agingMap[courierId] || {},
+    }));
 
   return { rows, buckets };
+};
+
+// ── COD COLLECTION TRACKER ─────────────────────────────────────────────────────
+export const getCODCollectionData = (shipments, from, to) => {
+  const filtered = filterByDateRange(shipments, from, to);
+  
+  const stats = {
+    totalCOD: 0,
+    collectedCOD: 0,
+    pendingCOD: 0,
+    deliveredParcels: 0,
+    codReleased: 0,
+    codUnreleased: 0,
+  };
+
+  filtered.forEach((s) => {
+    const cod = Number((s.cod || "0").replace(/[^\d.-]/g, "")) || 0;
+    if (cod === 0) return;
+
+    stats.totalCOD += cod;
+
+    if (s.status === "Delivered") {
+      stats.deliveredParcels++;
+      if (s.codStatus === "Released" || s.codRemitted === true || s.cod_remitted === true) {
+        stats.collectedCOD += cod;
+        stats.codReleased++;
+      } else {
+        stats.pendingCOD += cod;
+        stats.codUnreleased++;
+      }
+    }
+  });
+
+  return {
+    ...stats,
+    collectionRate: stats.totalCOD > 0 ? (stats.collectedCOD / stats.totalCOD) * 100 : 0,
+    pendingRate: stats.totalCOD > 0 ? (stats.pendingCOD / stats.totalCOD) * 100 : 0,
+  };
+};
+
+// ── TOP CITIES BY VOLUME ────────────────────────────────────────────────────────
+export const getTopCitiesByVolume = (shipments, from, to, limit = 10) => {
+  const filtered = filterByDateRange(shipments, from, to);
+  const cityMap = {};
+
+  filtered.forEach((s) => {
+    const city = s.city || "Unknown";
+    if (!cityMap[city]) {
+      cityMap[city] = {
+        city,
+        total: 0,
+        delivered: 0,
+        returned: 0,
+        inTransit: 0,
+        totalCOD: 0,
+        collectedCOD: 0,
+      };
+    }
+    cityMap[city].total++;
+    
+    if (s.status === "Delivered") {
+      cityMap[city].delivered++;
+      const cod = Number((s.cod || "0").replace(/[^\d.-]/g, "")) || 0;
+      cityMap[city].totalCOD += cod;
+      if (s.codStatus === "Released" || s.codRemitted === true || s.cod_remitted === true) {
+        cityMap[city].collectedCOD += cod;
+      }
+    }
+    
+    if (RETURN_STATUSES.includes(s.status)) {
+      cityMap[city].returned++;
+    }
+    
+    if (["Picked Up", "In Transit", "Out for Delivery", "Delivery in Progress"].includes(s.status)) {
+      cityMap[city].inTransit++;
+    }
+  });
+
+  return Object.values(cityMap)
+    .map((item) => ({
+      ...item,
+      deliveryRate: item.total > 0 ? (item.delivered / item.total) * 100 : 0,
+      returnRate: item.total > 0 ? (item.returned / item.total) * 100 : 0,
+    }))
+    .sort((a, b) => b.total - a.total)
+    .slice(0, limit);
+};
+
+// ── DAILY REVENUE TREND ─────────────────────────────────────────────────────────
+export const getDailyRevenueTrend = (shipments, from, to, days = 30) => {
+  const filtered = filterByDateRange(shipments, from, to);
+  const trendMap = {};
+  
+  // Initialize last N days
+  const today = new Date();
+  for (let i = days - 1; i >= 0; i--) {
+    const date = new Date(today);
+    date.setDate(date.getDate() - i);
+    const dateKey = date.toISOString().split("T")[0];
+    trendMap[dateKey] = {
+      date: dateKey,
+      day: date.toLocaleDateString("en-US", { weekday: "short" }),
+      shipments: 0,
+      revenue: 0,
+      delivered: 0,
+      returned: 0,
+    };
+  }
+
+  filtered.forEach((s) => {
+    const dateKey = (s.date || s.createdAt) ? new Date(s.date || s.createdAt).toISOString().split("T")[0] : null;
+    if (!dateKey || !trendMap[dateKey]) return;
+
+    trendMap[dateKey].shipments++;
+    
+    if (s.status === "Delivered") {
+      const cod = Number((s.cod || "0").replace(/[^\d.-]/g, "")) || 0;
+      trendMap[dateKey].revenue += cod;
+      trendMap[dateKey].delivered++;
+    }
+    
+    if (RETURN_STATUSES.includes(s.status)) {
+      trendMap[dateKey].returned++;
+    }
+  });
+
+  return Object.values(trendMap).sort((a, b) => a.date.localeCompare(b.date));
+};
+
+// ── PICKUP vs DELIVERY COMPARISON ──────────────────────────────────────────────
+export const getPickupDeliveryComparison = (shipments, from, to) => {
+  const filtered = filterByDateRange(shipments, from, to);
+  
+  const stats = {
+    pickupScheduled: 0,
+    pickedUp: 0,
+    inTransit: 0,
+    outForDelivery: 0,
+    delivered: 0,
+    returned: 0,
+    failedDelivery: 0,
+    onHold: 0,
+    cancelled: 0,
+  };
+
+  filtered.forEach((s) => {
+    const status = s.status || "";
+    if (status === "Pickup Scheduled") stats.pickupScheduled++;
+    else if (status === "Picked Up") stats.pickedUp++;
+    else if (status === "In Transit") stats.inTransit++;
+    else if (status === "Out for Delivery" || status === "Delivery in Progress") stats.outForDelivery++;
+    else if (status === "Delivered") stats.delivered++;
+    else if (RETURN_STATUSES.includes(status)) stats.returned++;
+    else if (["Delivery Failed", "Address Issue", "Customer Not Available"].includes(status)) stats.failedDelivery++;
+    else if (status === "On Hold") stats.onHold++;
+    else if (status === "Cancelled") stats.cancelled++;
+  });
+
+  return stats;
 };

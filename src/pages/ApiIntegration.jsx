@@ -101,17 +101,28 @@ export default function ApiIntegration() {
     const failures = [];
     if (destinationResult.status === "fulfilled") {
       setDestinations(getRows(destinationResult.value));
-    } else failures.push(`Destinations: ${destinationResult.reason.message}`);
+    } else {
+      const msg = destinationResult.reason.message || "Unknown error";
+      failures.push(`Destinations: ${msg}`);
+    }
     if (serviceResult.status === "fulfilled") {
       setServiceTypes(getRows(serviceResult.value));
-    } else failures.push(`Service types: ${serviceResult.reason.message}`);
+    } else {
+      const msg = serviceResult.reason.message || "Unknown error";
+      failures.push(`Service types: ${msg}`);
+    }
     if (statusResult.status === "fulfilled") {
       setStatuses(getRows(statusResult.value));
-    } else failures.push(`Statuses: ${statusResult.reason.message}`);
+    } else {
+      const msg = statusResult.reason.message || "Unknown error";
+      failures.push(`Statuses: ${msg}`);
+    }
 
     setReferenceLoaded(true);
     setReferenceLoading(false);
-    setError(failures.join(" "));
+    if (failures.length > 0) {
+      setError(failures.join(" | "));
+    }
   }, []);
 
   useEffect(() => {
@@ -226,9 +237,11 @@ export default function ApiIntegration() {
 
       <Card className="flex items-start gap-3 border-l-4 border-l-amber-400 p-4 shadow-none">
         <AlertCircle size={18} className="mt-0.5 shrink-0 text-amber-600" />
-        <p className="text-sm text-slate-600">
-          Deploy the secure Firebase Function and configure the provider host and API key before using these operations. The key stays server-side; do not enter it in this browser app.
-        </p>
+        <div className="text-sm text-slate-600">
+          <p className="font-semibold mb-1">Configuration Required</p>
+          <p>Deploy the secure Firebase Function and configure the provider host and API key before using these operations.</p>
+          <p className="mt-2 text-xs text-slate-500">See <code className="bg-slate-100 px-1 py-0.5 rounded">COURIER_API_SETUP.md</code> for detailed instructions.</p>
+        </div>
       </Card>
 
       <nav className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1" aria-label="Courier API operations">

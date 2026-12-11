@@ -23,6 +23,8 @@ export default function Sidebar({ page, setPage, open, setOpen, collapsed, setCo
     shipments = [],
     invoices = [],
     signupRequests = [],
+    billingRequests = [],
+    parcelAdviceRequests = [],
   } = useContext(AppContext);
   const { language, toggleLanguage, t } = useLanguage();
 
@@ -34,10 +36,14 @@ export default function Sidebar({ page, setPage, open, setOpen, collapsed, setCo
     return !isNaN(due) && due < new Date(new Date().toDateString());
   }).length;
   const pendingSignupCount = (signupRequests || []).filter((r) => r.status === "Pending" || !r.status).length;
+  const pendingBillingCount = (billingRequests || []).filter((request) => request.status === "Pending").length;
+  const pendingParcelAdviceCount = (parcelAdviceRequests || []).filter((request) => request.status === "Pending").length;
   const badgeCounts = {
     shipments: failedCount,
     invoices: overdueCount,
     "signup-requests": pendingSignupCount,
+    billing: pendingBillingCount,
+    "parcel-advice": pendingParcelAdviceCount,
   };
   const NAVY   = settings.primaryColor || "#0A2342";
   const YELLOW = settings.accentColor  || "#F4C430";
@@ -113,6 +119,24 @@ export default function Sidebar({ page, setPage, open, setOpen, collapsed, setCo
             </div>
           </div>
         </div>
+
+        {userRole === "admin" && (
+          <div className="px-3 pb-2">
+            <button
+              onClick={() => { setPage("billing"); setOpen(false); }}
+              aria-current={page === "billing" ? "page" : undefined}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all ${
+                page === "billing"
+                  ? "text-white shadow-md"
+                  : "text-white/80 hover:text-white hover:bg-white/10"
+              }`}
+              style={page === "billing" ? { background: `${YELLOW}1f` } : {}}
+            >
+              <Wallet size={16} style={{ color: YELLOW }} />
+              <span>Billing &amp; Requests</span>
+            </button>
+          </div>
+        )}
 
         {/* Nav Items */}
         <nav className="flex-1 overflow-y-auto scrollbar-thin px-3 pb-4 space-y-4">

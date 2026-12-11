@@ -7,14 +7,21 @@ import Field from "../components/ui/Field";
 import { AppContext } from "../context/AppContext";
 import { inputCls } from "../lib/constants";
 import { exportToCSV } from "../lib/pdfGenerator";
+import { parseMoney } from "../lib/invoiceCalculations";
 
 const PAYMENT_METHODS = ["Bank Transfer", "Cash", "Cheque", "Online Payment", "Wallet"];
 
 export default function PaymentsPage({ go }) {
-  const { payments, customers, invoices, addPayment } = useContext(AppContext);
+  const {
+    payments,
+    customers,
+    invoices,
+    addPayment,
+  } = useContext(AppContext);
   const [searchValue, setSearchValue] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [paymentDirection, setPaymentDirection] = useState("shipper_to_courier");
 
   // Form fields
   const [customerId, setCustomerId] = useState("");
@@ -22,7 +29,6 @@ export default function PaymentsPage({ go }) {
   const [paymentMethod, setPaymentMethod] = useState("Bank Transfer");
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split("T")[0]);
   const [reference, setReference] = useState("");
-
   const filteredPayments = payments.filter((payment) => {
     const s = searchValue.toLowerCase();
     return (
@@ -49,19 +55,41 @@ export default function PaymentsPage({ go }) {
     try {
       // Auto-allocate to oldest unpaid invoices
       const customerInvoices = invoices
-        .filter((inv) => inv.shipperId === selectedCustomer._docId && inv.status !== "Paid")
-        .sort((a, b) => new Date(a.date) - new Date(b.date));
+        .filter((invoice) =>
+          [invoice.shipperId, invoice.customerId].includes(selectedCustomer._docId) ||
+          String(invoice.shipperAccount || invoice.accountNumber || "") === String(selectedCustomer.accNum || "")
+        )
+        .filter((invoice) => ![invoice.status, invoice.paymentStatus].some(
+          (status) => String(status || "").toLowerCase() === "paid"
+        ))
+        .sort((a, b) => new Date(a.date || a.invoiceDate || 0) - new Date(b.date || b.invoiceDate || 0));
 
       const allocations = [];
       let remainingAmount = parseFloat(amount);
 
       for (const invoice of customerInvoices) {
         if (remainingAmount <= 0) break;
-        const invoiceAmount = parseFloat(String(invoice.amount || "").replace(/[^\d.-]/g, "")) || 0;
-        const allocated = Math.min(remainingAmount, invoiceAmount);
+        const invoiceBalance = parseMoney(invoice.netPayable ?? invoice.netTotal ?? invoice.amount);
+        const directionMatches = paymentDirection === "courier_to_shipper"
+          ? invoiceBalance > 0
+          : invoiceBalance < 0;
+        if (!directionMatches) continue;
+
+        const invoiceKeys = new Set([invoice._docId, invoice.id, invoice.invoiceNo].filter(Boolean).map(String));
+        const previouslyAllocated = payments.reduce((total, payment) => {
+          const paymentDirectionValue = payment.direction || "shipper_to_courier";
+          if (paymentDirectionValue !== paymentDirection ||
+            ["pending", "cancelled", "canceled", "void", "reversed", "rejected"]
+              .includes(String(payment.status || "Posted").trim().toLowerCase())) return total;
+          return total + (payment.invoiceAllocations || [])
+            .filter((allocation) => invoiceKeys.has(String(allocation.invoiceId)))
+            .reduce((sum, allocation) => sum + Math.abs(parseMoney(allocation.amount)), 0);
+        }, 0);
+        const outstanding = Math.max(0, Math.abs(invoiceBalance) - previouslyAllocated);
+        const allocated = Math.min(remainingAmount, outstanding);
         if (allocated > 0) {
           allocations.push({
-            invoiceId: invoice.id,
+            invoiceId: invoice._docId || invoice.id || invoice.invoiceNo,
             amount: allocated,
           });
           remainingAmount -= allocated;
@@ -76,6 +104,7 @@ export default function PaymentsPage({ go }) {
         paymentDate,
         reference,
         invoiceAllocations: allocations,
+        direction: paymentDirection,
       });
 
       // Reset form
@@ -84,6 +113,7 @@ export default function PaymentsPage({ go }) {
       setPaymentMethod("Bank Transfer");
       setPaymentDate(new Date().toISOString().split("T")[0]);
       setReference("");
+      setPaymentDirection("shipper_to_courier");
       setShowModal(false);
     } catch (error) {
       console.error("Error adding payment:", error);
@@ -102,8 +132,18 @@ export default function PaymentsPage({ go }) {
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => exportToCSV(
               `payments-${new Date().toISOString().slice(0, 10)}.csv`,
-              ["Payment ID", "Customer", "Amount", "Method", "Date", "Reference", "Status", "Invoices"],
-              filteredPayments.map((p) => [p.id, p.customerName, p.amount, p.paymentMethod, p.paymentDate, p.reference || "", p.status, (p.allocatedInvoices || []).join("; ")])
+              ["Payment ID", "Customer", "Direction", "Amount", "Method", "Date", "Reference", "Status", "Invoices"],
+              filteredPayments.map((p) => [
+                p.id,
+                p.customerName,
+                p.direction === "courier_to_shipper" ? "Paid to shipper" : "Received from shipper",
+                p.amount,
+                p.paymentMethod,
+                p.paymentDate,
+                p.reference || "",
+                p.status,
+                (p.invoiceAllocations || []).map((allocation) => allocation.invoiceId).join("; "),
+              ])
             )}>
               <Download size={15} /> Export
             </Button>
@@ -115,13 +155,16 @@ export default function PaymentsPage({ go }) {
         searchValue={searchValue}
         onSearchChange={(e) => setSearchValue(e.target.value)}
         searchPlaceholder="Search payments..."
-        columns={["Payment ID", "Customer", "Amount", "Method", "Date", "Reference", "Status"]}
+        columns={["Payment ID", "Customer", "Direction / Amount", "Method", "Date", "Reference", "Status"]}
         rows={filteredPayments}
         renderRow={(payment) => (
           <tr key={payment._docId} className="border-b border-slate-50 hover:bg-slate-50/60">
             <td className="py-3.5 pr-4 font-semibold text-[#0A2342]">{payment.id}</td>
             <td className="py-3.5 pr-4 text-slate-600">{payment.customerName}</td>
-            <td className="py-3.5 pr-4 font-medium text-emerald-600">Rs {payment.amount.toLocaleString()}</td>
+            <td className={`py-3.5 pr-4 font-medium ${payment.direction === "courier_to_shipper" ? "text-red-600" : "text-emerald-600"}`}>
+              {payment.direction === "courier_to_shipper" ? "Paid out " : "Received "}
+              Rs {Number(payment.amount || 0).toLocaleString()}
+            </td>
             <td className="py-3.5 pr-4 text-slate-600">{payment.paymentMethod}</td>
             <td className="py-3.5 pr-4 text-slate-600">{payment.paymentDate}</td>
             <td className="py-3.5 pr-4 text-slate-500">{payment.reference || "—"}</td>
@@ -184,6 +227,17 @@ export default function PaymentsPage({ go }) {
                   </select>
                 </Field>
               </div>
+
+              <Field label="Payment Direction">
+                <select
+                  value={paymentDirection}
+                  onChange={(e) => setPaymentDirection(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="shipper_to_courier">Received from shipper</option>
+                  <option value="courier_to_shipper">Paid to shipper</option>
+                </select>
+              </Field>
 
               <div className="grid grid-cols-2 gap-4">
                 <Field label="Payment Date">

@@ -128,18 +128,22 @@ export default function RiderPickupScannerModal({
         if (cancelled || !videoRef.current) return;
 
         const reader = new BrowserMultiFormatReader();
-        controls = await reader.decodeFromVideoDevice(undefined, videoRef.current, (result) => {
-          if (!result) return;
-          const payload = result.getText();
-          if (lastScanRef.current === payload) return;
+        controls = await reader.decodeFromConstraints(
+          { video: { facingMode: { ideal: "environment" } } },
+          videoRef.current,
+          (result) => {
+            if (!result) return;
+            const payload = result.getText();
+            if (lastScanRef.current === payload) return;
 
-          lastScanRef.current = payload;
-          window.clearTimeout(lastScanTimeoutRef.current);
-          lastScanTimeoutRef.current = window.setTimeout(() => {
-            lastScanRef.current = "";
-          }, 1600);
-          handlerRef.current?.(payload);
-        });
+            lastScanRef.current = payload;
+            window.clearTimeout(lastScanTimeoutRef.current);
+            lastScanTimeoutRef.current = window.setTimeout(() => {
+              lastScanRef.current = "";
+            }, 1600);
+            handlerRef.current?.(payload);
+          }
+        );
 
         if (cancelled) {
           controls.stop();

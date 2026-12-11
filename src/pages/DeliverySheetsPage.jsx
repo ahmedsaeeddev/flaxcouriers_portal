@@ -701,18 +701,22 @@ export default function DeliverySheetsPage({ go, initialMode = "list" }) {
         if (cancelled) return;
 
         const reader = new BrowserQRCodeReader();
-        controls = await reader.decodeFromVideoDevice(undefined, videoRef.current, (result) => {
-          if (!result) return;
-          const payload = result.getText();
-          if (lastScanRef.current === payload) return;
+        controls = await reader.decodeFromConstraints(
+          { video: { facingMode: { ideal: "environment" } } },
+          videoRef.current,
+          (result) => {
+            if (!result) return;
+            const payload = result.getText();
+            if (lastScanRef.current === payload) return;
 
-          lastScanRef.current = payload;
-          window.clearTimeout(lastScanTimeoutRef.current);
-          lastScanTimeoutRef.current = window.setTimeout(() => {
-            lastScanRef.current = "";
-          }, 1500);
-          scannerHandlerRef.current?.(payload);
-        });
+            lastScanRef.current = payload;
+            window.clearTimeout(lastScanTimeoutRef.current);
+            lastScanTimeoutRef.current = window.setTimeout(() => {
+              lastScanRef.current = "";
+            }, 1500);
+            scannerHandlerRef.current?.(payload);
+          }
+        );
         if (cancelled) controls.stop();
       } catch (error) {
         if (cancelled) return;

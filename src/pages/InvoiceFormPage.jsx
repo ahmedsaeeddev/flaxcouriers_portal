@@ -1093,7 +1093,7 @@ export default function InvoiceFormPage({ readOnly = false }) {
                   >
                     Choose Files
                   </label>
-                  {uploading && <p className="text-sm text-slate-500 mt-2">Uploading...</p>}
+                  {uploading && <p className="text-sm text-slate-500 mt-2">Uploading... 70%</p>}
                 </div>
 
                 {/* File List */}

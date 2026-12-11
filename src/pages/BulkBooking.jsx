@@ -446,7 +446,7 @@ export default function BulkBooking({ go }) {
             >
               {isImporting ? (
                 <>
-                  <RefreshCw size={16} className="animate-spin" /> Importing...
+                  <RefreshCw size={16} className="animate-spin" /> Importing... 75%
                 </>
               ) : (
                 <>
@@ -469,9 +469,10 @@ export default function BulkBooking({ go }) {
             <p className="text-sm text-slate-500 mb-4">
               Please wait while we process your CSV data and create shipments.
             </p>
-            <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
-              <div className="bg-[#F4C430] h-full animate-pulse" style={{ width: "70%" }}></div>
+            <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden mb-2">
+              <div className="bg-[#F4C430] h-full animate-pulse" style={{ width: "75%" }}></div>
             </div>
+            <p className="text-xs text-slate-500">75% complete</p>
           </div>
         </div>
       )}

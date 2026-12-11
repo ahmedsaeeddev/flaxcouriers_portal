@@ -18,6 +18,8 @@ export const translations = {
   "Live tracking & timeline": "Live tracking aur timeline",
   "Pickup Requests": "Pickup Requests",
   "Driver pickup dispatches": "Driver pickup dispatch",
+  "Parcel Advice": "Parcel ke liye hidayat",
+  "Review and submit instructions for shipper parcels": "Shipper parcels ke liye instructions bhejein aur review kren",
   "Shippers & Merchants": "Shippers aur Merchants",
   "Manage shipper accounts & credentials": "Shipper accounts aur credentials manage kren",
   "COD Management": "COD Management",

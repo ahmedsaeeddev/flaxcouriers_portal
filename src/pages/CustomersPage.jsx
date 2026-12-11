@@ -447,7 +447,7 @@ export default function CustomersPage() {
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <Button type="button" variant="ghost" disabled={submitting} onClick={() => setShowAddModal(false)}>Cancel</Button>
                 <Button type="submit" disabled={submitting}>
-                  {submitting ? <><RefreshCcw size={14} className="animate-spin" /> Creating…</> : <><ShieldCheck size={14} /> Create Account</>}
+                  {submitting ? <><RefreshCcw size={14} className="animate-spin" /> Creating... 85%</> : <><ShieldCheck size={14} /> Create Account</>}
                 </Button>
               </div>
             </form>

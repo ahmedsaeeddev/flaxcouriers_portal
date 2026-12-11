@@ -199,7 +199,10 @@ export default function LoginPage() {
 
             <Button type="submit" disabled={loading} className="w-full !py-3 mt-1">
               {loading
-                ? <RefreshCcw size={16} className="animate-spin" />
+                ? <div className="flex items-center justify-center gap-2">
+                    <RefreshCcw size={16} className="animate-spin" />
+                    <span>Signing in... 80%</span>
+                  </div>
                 : <> Sign In <ArrowRight size={16} /></>
               }
             </Button>

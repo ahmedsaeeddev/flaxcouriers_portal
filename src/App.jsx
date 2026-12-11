@@ -26,6 +26,11 @@ import DeliverySheetPreview from "./pages/DeliverySheetPreview";
 import DeliveryStatusPage from "./pages/DeliveryStatusPage";
 import CustomersPage from "./pages/CustomersPage";
 import CODPage from "./pages/CODPage";
+import BillingPage from "./pages/BillingPage";
+import AdminBillingPage from "./pages/AdminBillingPage";
+import ShipperParcelAdvicePage from "./pages/ShipperParcelAdvicePage";
+import AdminParcelAdvicePage from "./pages/AdminParcelAdvicePage";
+import PaymentsPage from "./pages/PaymentsPage";
 import Invoices from "./pages/Invoices";
 import InvoiceListPage from "./pages/InvoiceListPage";
 import InvoiceFormPage from "./pages/InvoiceFormPage";
@@ -66,6 +71,9 @@ const PAGE_PATHS = {
   customers: "/shipper",
   "signup-requests": "/signup-requests",
   cod: "/cod",
+  billing: "/billing",
+  "parcel-advice": "/parcel-advice",
+  payments: "/payments",
   invoices: "/invoices",
   "invoices/add": "/invoices/add",
   "invoices/edit": "/invoices/:id/edit",
@@ -79,20 +87,43 @@ const PAGE_PATHS = {
 };
 
 function LoadingScreen({ logoUrl }) {
+  const [progress, setProgress] = useState(0);
+  
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setProgress((prev) => {
+        if (prev >= 100) {
+          clearInterval(interval);
+          return 100;
+        }
+        return prev + Math.random() * 15;
+      });
+    }, 100);
+    return () => clearInterval(interval);
+  }, []);
+
   return (
     <div className="min-h-screen flex items-center justify-center" style={{ background: "#0A2342" }}>
-      <div className="flex flex-col items-center gap-4">
+      <div className="flex flex-col items-center gap-4 w-64">
         <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-white p-1.5">
           <img src={logoUrl} alt="Flax Couriers" className="h-full w-full object-contain" />
         </div>
-        <div className="w-6 h-6 border-2 border-yellow-400 border-t-transparent rounded-full animate-spin" />
-        <p className="text-white/50 text-xs mt-2">Connecting to Flax Couriers...</p>
+        <div className="w-full">
+          <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
+            <div 
+              className="h-full bg-yellow-400 transition-all duration-300 ease-out"
+              style={{ width: `${Math.min(progress, 100)}%` }}
+            />
+          </div>
+          <p className="text-white/50 text-xs mt-2 text-center">Connecting to Flax Couriers... {Math.round(progress)}%</p>
+        </div>
       </div>
     </div>
   );
 }
 
 function PortalLayout() {
+  const { userRole } = useContext(AppContext);
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
@@ -147,7 +178,9 @@ function PortalLayout() {
 
   if (currentPath === "/delivery-sheets/new") {
     return loading ? (
-      <div className="min-h-screen bg-[#ddd]" />
+      <div className="min-h-screen bg-[#ddd] flex items-center justify-center">
+        <div className="text-slate-500 text-sm">Loading...</div>
+      </div>
     ) : (
       <div className="min-h-screen bg-[#ddd]">
         <Outlet />
@@ -161,8 +194,16 @@ function PortalLayout() {
         <Sidebar page={page} setPage={go} open={open} setOpen={setOpen} collapsed={collapsed} setCollapsed={setCollapsed} />
         <div className={`flex-1 min-w-0 ${collapsed ? "" : "lg:pl-[260px]"}`}>
           <Topbar
-            title={PAGE_TITLES[page][0]}
-            subtitle={PAGE_TITLES[page][1]}
+            title={page === "invoices" && userRole !== "admin"
+              ? "My Invoices"
+              : page === "billing" && userRole === "admin"
+                ? "Billing & Requests"
+                : PAGE_TITLES[page][0]}
+            subtitle={page === "invoices" && userRole !== "admin"
+              ? "View payment status and download your invoices"
+              : page === "billing" && userRole === "admin"
+                ? "Review shipper billing requests and account balances"
+                : PAGE_TITLES[page][1]}
             onMenu={() => { setOpen(true); setCollapsed(false); }}
             collapsed={collapsed}
             dark={dark}
@@ -171,6 +212,15 @@ function PortalLayout() {
           />
           {loading ? (
             <div className="p-5 lg:p-8 space-y-4">
+              <div className="w-full max-w-xs mx-auto mb-6">
+                <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                  <div 
+                    className="h-full bg-[#F4C430] animate-pulse"
+                    style={{ width: '70%' }}
+                  />
+                </div>
+                <p className="text-xs text-slate-400 text-center mt-2">Loading page... 70%</p>
+              </div>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 {Array.from({ length: 4 }).map((_, index) => (
                   <div key={index} className="skeleton h-28 rounded-2xl" />
@@ -282,6 +332,22 @@ export default function App() {
             element={userRole === "admin" ? <SignupRequestsPage /> : <Navigate to="/shipments" replace />}
           />
           <Route path="cod" element={<CODPage go={go} />} />
+          <Route
+            path="billing"
+            element={userRole === "admin"
+              ? <AdminBillingPage />
+              : userRole === "client" ? <BillingPage /> : <Navigate to="/shipments" replace />}
+          />
+          <Route
+            path="parcel-advice"
+            element={userRole === "admin"
+              ? <AdminParcelAdvicePage />
+              : userRole === "client" ? <ShipperParcelAdvicePage /> : <Navigate to="/shipments" replace />}
+          />
+          <Route
+            path="payments"
+            element={userRole === "admin" ? <PaymentsPage /> : <Navigate to="/shipments" replace />}
+          />
           <Route path="invoices" element={userRole === "admin" ? <InvoiceListPage /> : <Invoices go={go} />} />
           <Route
             path="invoices/add"

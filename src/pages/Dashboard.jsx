@@ -31,6 +31,10 @@ import {
   getVendorStats,
   getCourierSLAData,
   getAgingSummary,
+  getCODCollectionData,
+  getTopCitiesByVolume,
+  getDailyRevenueTrend,
+  getPickupDeliveryComparison,
 } from "../lib/dashboardHelpers";
 
 const ICON_MAP = {
@@ -126,6 +130,27 @@ export default function Dashboard({ go }) {
     if (userRole !== "admin") return { rows: [], buckets: agingBuckets };
     return getAgingSummary(activeShipments, dateRange.from, dateRange.to, tplCouriers, agingBuckets, finalStatuses);
   }, [activeShipments, dateRange, userRole, tplCouriers, agingBuckets, finalStatuses]);
+
+  // New Dashboard Features (Admin Only)
+  const codCollectionData = useMemo(() => {
+    if (userRole !== "admin") return null;
+    return getCODCollectionData(activeShipments, dateRange.from, dateRange.to);
+  }, [activeShipments, dateRange, userRole]);
+
+  const topCitiesData = useMemo(() => {
+    if (userRole !== "admin") return [];
+    return getTopCitiesByVolume(activeShipments, dateRange.from, dateRange.to, 8);
+  }, [activeShipments, dateRange, userRole]);
+
+  const dailyRevenueTrend = useMemo(() => {
+    if (userRole !== "admin") return [];
+    return getDailyRevenueTrend(activeShipments, dateRange.from, dateRange.to, 30);
+  }, [activeShipments, dateRange, userRole]);
+
+  const pickupDeliveryComparison = useMemo(() => {
+    if (userRole !== "admin") return null;
+    return getPickupDeliveryComparison(activeShipments, dateRange.from, dateRange.to);
+  }, [activeShipments, dateRange, userRole]);
 
   const handleBulkStatusSubmit = async (ids, status) => {
     const result = await updateShipmentsStatus(ids, status);
@@ -571,6 +596,155 @@ export default function Dashboard({ go }) {
               </table>
             </div>
           </Card>
+
+          {/* COD Collection Tracker */}
+          {codCollectionData && (
+            <Card className="p-5">
+              <h3 className="font-display font-bold text-[#0A2342] text-sm mb-4">COD Collection Tracker</h3>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+                <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100">
+                  <p className="text-[10px] uppercase font-semibold text-emerald-600">Collected COD</p>
+                  <p className="text-xl font-bold text-emerald-700 mt-1">{formatPKR(codCollectionData.collectedCOD)}</p>
+                  <p className="text-xs text-emerald-600 mt-1">{codCollectionData.codReleased} parcels</p>
+                </div>
+                <div className="bg-amber-50 rounded-lg p-4 border border-amber-100">
+                  <p className="text-[10px] uppercase font-semibold text-amber-600">Pending COD</p>
+                  <p className="text-xl font-bold text-amber-700 mt-1">{formatPKR(codCollectionData.pendingCOD)}</p>
+                  <p className="text-xs text-amber-600 mt-1">{codCollectionData.codUnreleased} parcels</p>
+                </div>
+                <div className="bg-blue-50 rounded-lg p-4 border border-blue-100">
+                  <p className="text-[10px] uppercase font-semibold text-blue-600">Total COD</p>
+                  <p className="text-xl font-bold text-blue-700 mt-1">{formatPKR(codCollectionData.totalCOD)}</p>
+                  <p className="text-xs text-blue-600 mt-1">{codCollectionData.deliveredParcels} delivered</p>
+                </div>
+                <div className="bg-purple-50 rounded-lg p-4 border border-purple-100">
+                  <p className="text-[10px] uppercase font-semibold text-purple-600">Collection Rate</p>
+                  <p className="text-xl font-bold text-purple-700 mt-1">{codCollectionData.collectionRate.toFixed(1)}%</p>
+                  <p className="text-xs text-purple-600 mt-1">Target: 95%</p>
+                </div>
+              </div>
+              <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+                <div className="h-full bg-emerald-500 transition-all" style={{ width: `${codCollectionData.collectionRate}%` }} />
+              </div>
+              <div className="flex justify-between text-xs text-slate-500 mt-1">
+                <span>0%</span>
+                <span>100%</span>
+              </div>
+            </Card>
+          )}
+
+          {/* Pickup vs Delivery Comparison */}
+          {pickupDeliveryComparison && (
+            <Card className="p-5">
+              <h3 className="font-display font-bold text-[#0A2342] text-sm mb-4">Shipment Status Pipeline</h3>
+              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
+                {[
+                  { label: "Pickup Sched", value: pickupDeliveryComparison.pickupScheduled, color: "bg-slate-100 text-slate-700" },
+                  { label: "Picked Up", value: pickupDeliveryComparison.pickedUp, color: "bg-blue-100 text-blue-700" },
+                  { label: "In Transit", value: pickupDeliveryComparison.inTransit, color: "bg-indigo-100 text-indigo-700" },
+                  { label: "Out for Del", value: pickupDeliveryComparison.outForDelivery, color: "bg-purple-100 text-purple-700" },
+                  { label: "Delivered", value: pickupDeliveryComparison.delivered, color: "bg-emerald-100 text-emerald-700" },
+                  { label: "Returned", value: pickupDeliveryComparison.returned, color: "bg-rose-100 text-rose-700" },
+                  { label: "Failed", value: pickupDeliveryComparison.failedDelivery, color: "bg-amber-100 text-amber-700" },
+                  { label: "On Hold", value: pickupDeliveryComparison.onHold, color: "bg-orange-100 text-orange-700" },
+                ].map((item, idx) => (
+                  <div key={idx} className={`${item.color} rounded-lg p-3 text-center border border-white/50`}>
+                    <p className="text-2xl font-bold">{item.value}</p>
+                    <p className="text-[10px] font-semibold mt-1">{item.label}</p>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {/* Top Cities by Volume */}
+          {topCitiesData.length > 0 && (
+            <Card className="p-5">
+              <h3 className="font-display font-bold text-[#0A2342] text-sm mb-4">Top Cities by Shipment Volume</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-slate-400 border-b border-slate-100">
+                      <th className="pb-3 pr-4">City</th>
+                      <th className="pb-3 pr-4">Total</th>
+                      <th className="pb-3 pr-4">Delivered</th>
+                      <th className="pb-3 pr-4">Returned</th>
+                      <th className="pb-3 pr-4">In Transit</th>
+                      <th className="pb-3 pr-4">Delivery Rate</th>
+                      <th className="pb-3 pr-4">COD Collected</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {topCitiesData.map((city) => (
+                      <tr key={city.city} className="border-b border-slate-50">
+                        <td className="py-3 pr-4 font-semibold">{city.city}</td>
+                        <td className="py-3 pr-4">{city.total}</td>
+                        <td className="py-3 pr-4 text-emerald-600 font-medium">{city.delivered}</td>
+                        <td className="py-3 pr-4 text-rose-600">{city.returned}</td>
+                        <td className="py-3 pr-4 text-blue-600">{city.inTransit}</td>
+                        <td className="py-3 pr-4">
+                          <div className="flex items-center gap-2">
+                            <div className="w-16 h-2 bg-slate-100 rounded-full overflow-hidden">
+                              <div className={`h-full ${progressColor(city.deliveryRate)}`} style={{ width: `${city.deliveryRate}%` }} />
+                            </div>
+                            <span className="text-[10px]">{city.deliveryRate.toFixed(1)}%</span>
+                          </div>
+                        </td>
+                        <td className="py-3 pr-4 font-medium text-emerald-600">{formatPKR(city.collectedCOD)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+
+          {/* Daily Revenue Trend */}
+          {dailyRevenueTrend.length > 0 && (
+            <Card className="p-5">
+              <h3 className="font-display font-bold text-[#0A2342] text-sm mb-4">Daily Revenue Trend (Last 30 Days)</h3>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={dailyRevenueTrend}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                    <XAxis 
+                      dataKey="date" 
+                      tickFormatter={(v) => {
+                        const d = new Date(v);
+                        return `${d.getMonth() + 1}/${d.getDate()}`;
+                      }}
+                      stroke="#94A3B8" 
+                      fontSize={10} 
+                      tickLine={false} 
+                      angle={-45}
+                      textAnchor="end"
+                      height={60}
+                    />
+                    <YAxis stroke="#94A3B8" fontSize={11} tickLine={false} tickFormatter={(v) => formatCompactNumber(v)} />
+                    <Tooltip 
+                      formatter={(value, name) => [formatPKR(value), name]}
+                      labelFormatter={(label) => new Date(label).toLocaleDateString()}
+                    />
+                    <Bar dataKey="revenue" fill={YELLOW} radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-4 text-center">
+                <div className="bg-emerald-50 rounded-lg p-3">
+                  <p className="text-xs text-slate-500">Total Revenue</p>
+                  <p className="text-lg font-bold text-emerald-600">{formatPKR(dailyRevenueTrend.reduce((sum, d) => sum + d.revenue, 0))}</p>
+                </div>
+                <div className="bg-blue-50 rounded-lg p-3">
+                  <p className="text-xs text-slate-500">Total Shipments</p>
+                  <p className="text-lg font-bold text-blue-600">{dailyRevenueTrend.reduce((sum, d) => sum + d.shipments, 0)}</p>
+                </div>
+                <div className="bg-purple-50 rounded-lg p-3">
+                  <p className="text-xs text-slate-500">Avg Daily</p>
+                  <p className="text-lg font-bold text-purple-600">{formatPKR(dailyRevenueTrend.reduce((sum, d) => sum + d.revenue, 0) / dailyRevenueTrend.length)}</p>
+                </div>
+              </div>
+            </Card>
+          )}
         </>
       )}
 

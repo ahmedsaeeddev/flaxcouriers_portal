@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import Card from "../components/ui/Card";
 import { AppContext } from "../context/AppContext";
+import { parseMoney } from "../lib/invoiceCalculations";
 
 function StatCard({ title, value, subtitle, icon: Icon, color = "#0A2342" }) {
   return (
@@ -50,15 +51,20 @@ export default function FinanceDashboard({ go }) {
   // Calculate metrics
   const metrics = useMemo(() => {
     const totalInvoices = invoices.length;
-    const totalInvoiceAmount = invoices.reduce((sum, inv) => {
-      const amount = parseFloat(String(inv.amount || "").replace(/[^\d.-]/g, "")) || 0;
-      return sum + amount;
-    }, 0);
+    const totalInvoiceAmount = invoices.reduce(
+      (sum, invoice) => sum + parseMoney(invoice.netPayable ?? invoice.netTotal ?? invoice.amount),
+      0
+    );
 
     const paidInvoices = invoices.filter((inv) => inv.status === "Paid" || inv.status === "Issued");
     const pendingInvoices = invoices.filter((inv) => inv.status === "Pending" || inv.status === "Draft" || inv.status === "Posted");
 
-    const totalPayments = payments.reduce((sum, pay) => sum + (pay.amount || 0), 0);
+    const totalPayments = payments
+      .filter((payment) => payment.direction !== "courier_to_shipper")
+      .reduce((sum, payment) => sum + Math.abs(Number(payment.amount) || 0), 0);
+    const totalPayouts = payments
+      .filter((payment) => payment.direction === "courier_to_shipper")
+      .reduce((sum, payment) => sum + Math.abs(Number(payment.amount) || 0), 0);
     const totalCreditNotes = creditNotes.reduce((sum, cn) => sum + (cn.amount || 0), 0);
     const totalDebitNotes = debitNotes.reduce((sum, dn) => sum + (dn.amount || 0), 0);
 
@@ -66,7 +72,7 @@ export default function FinanceDashboard({ go }) {
     const totalCODSettlements = codSettlements.reduce((sum, cs) => sum + (cs.netPayable || 0), 0);
 
     // Outstanding amount
-    const outstandingAmount = totalInvoiceAmount - totalPayments - totalCreditNotes + totalDebitNotes;
+    const outstandingAmount = totalInvoiceAmount + totalPayments - totalPayouts - totalCreditNotes + totalDebitNotes;
 
     // Aging calculation
     const now = new Date();
@@ -97,6 +103,7 @@ export default function FinanceDashboard({ go }) {
       paidInvoices: paidInvoices.length,
       pendingInvoices: pendingInvoices.length,
       totalPayments,
+      totalPayouts,
       totalCreditNotes,
       totalDebitNotes,
       totalCharges,
@@ -165,7 +172,7 @@ export default function FinanceDashboard({ go }) {
       </div>
 
       {/* Secondary Metrics */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <StatCard
           title="Total Charges"
           value={formatCurrency(metrics.totalCharges)}
@@ -193,6 +200,13 @@ export default function FinanceDashboard({ go }) {
           subtitle="Total customer accounts"
           icon={DollarSign}
           color="#0A2342"
+        />
+        <StatCard
+          title="Payouts Made"
+          value={formatCurrency(metrics.totalPayouts)}
+          subtitle="Paid to shippers"
+          icon={ArrowDownRight}
+          color="#EF4444"
         />
       </div>
 
@@ -293,7 +307,10 @@ export default function FinanceDashboard({ go }) {
                   <p className="text-xs text-slate-500">{payment.customerName}</p>
                 </div>
                 <div className="text-right">
-                  <p className="font-semibold text-sm text-emerald-600">{formatCurrency(payment.amount)}</p>
+                  <p className={`font-semibold text-sm ${payment.direction === "courier_to_shipper" ? "text-red-600" : "text-emerald-600"}`}>
+                    {payment.direction === "courier_to_shipper" ? "Paid out " : "Received "}
+                    {formatCurrency(payment.amount)}
+                  </p>
                   <p className="text-xs text-slate-400">{payment.paymentMethod}</p>
                 </div>
               </div>

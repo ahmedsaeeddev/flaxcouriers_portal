@@ -1,10 +1,9 @@
 import React, { useState, useContext } from "react";
-import { FileText, Download, Plus, X, Check, Trash2 } from "lucide-react";
+import { FileText, Download, Plus, Check } from "lucide-react";
 import TableShell from "../components/ui/TableShell";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Field from "../components/ui/Field";
-import { StatusPill } from "../components/ui/Badge";
 import { AppContext } from "../context/AppContext";
 import { inputCls, SHIPMENT_STATUS_OPTIONS } from "../lib/constants";
 import { generateInvoicePDF, generateShipmentInvoicePDF, generateCustomerInvoicePDF } from "../lib/pdfGenerator";
@@ -15,6 +14,31 @@ import {
   resolveInvoiceParcels,
 } from "../lib/invoiceCalculations";
 import AdminInvoices from "./AdminInvoices";
+
+function getShipperInvoiceStatus(invoice) {
+  const status = String(invoice.paymentStatus || invoice.status || "Pending").trim().toLowerCase();
+  if (status === "paid") return "Paid";
+  if (status === "draft") return "Draft";
+  if (status === "overdue") return "Overdue";
+  if (["void", "voided", "cancelled", "canceled"].includes(status)) return "Cancelled";
+  if (["unpaid", "pending", "issued", "posted", "approved"].includes(status)) return "Pending";
+  return status ? status.charAt(0).toUpperCase() + status.slice(1) : "Pending";
+}
+
+function getInvoiceTimestamp(invoice) {
+  const value = invoice.invoiceDate || invoice.date || invoice.createdAt;
+  const date = value && typeof value.toDate === "function" ? value.toDate() : new Date(value || 0);
+  return Number.isNaN(date.getTime()) ? 0 : date.getTime();
+}
+
+function getInvoiceDisplayDate(invoice) {
+  const timestamp = getInvoiceTimestamp(invoice);
+  return timestamp ? new Date(timestamp).toLocaleDateString() : "—";
+}
+
+function getInvoiceAmount(invoice) {
+  return parseMoney(invoice.netPayable ?? invoice.netTotal ?? invoice.amount);
+}
 
 function getLocalDateKey(date) {
   const year = date.getFullYear();
@@ -70,8 +94,6 @@ function invoiceBelongsToShipper(invoice, shipper) {
 function ClientInvoices() {
   const {
     invoices,
-    generateInvoice,
-    deleteInvoice,
     customers,
     settings,
     userRole,
@@ -80,52 +102,27 @@ function ClientInvoices() {
     currentShipper,
   } = useContext(AppContext);
   const [searchValue, setSearchValue] = useState("");
-  const [showModal, setShowModal] = useState(false);
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [invoiceRequestDate, setInvoiceRequestDate] = useState("");
   const [requestedInvoiceDate, setRequestedInvoiceDate] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All");
 
-  // Form states
-  const [cust, setCust] = useState("");
-  const [amount, setAmount] = useState("");
-  const [status, setStatus] = useState("Pending");
-  const [success, setSuccess] = useState(false);
-
-  const shippers = [...new Map(
-    (customers || [])
-      .filter((customer) => {
-        if (userRole === "client") {
-          if (!currentShipper) return false;
-          const key = getShipperKey(customer);
-          const selfKey = getShipperKey(currentShipper);
-          return key === selfKey ||
-            (customer.email && currentShipper.email &&
-             customer.email.toLowerCase() === currentShipper.email.toLowerCase());
-        }
-        // Admin: only include actual shippers (with role or accNum), not receiver customers
-        if (customer.role === "client" || customer.role === "shipper" || customer.accNum) return true;
-        return false;
-      })
-      .map((shipper) => {
-        const dedupeKey = String(
-          shipper.accNum || shipper.email || shipper._docId || shipper.name || ""
-        ).toLowerCase();
-        return [dedupeKey, shipper];
-      })
-  ).values()].sort((a, b) =>
-    (a.name || a.company || "").localeCompare(b.name || b.company || "")
-  );
-
-  const userInvoices = invoices.filter((invoice) =>
-    invoiceBelongsToShipper(invoice, currentShipper)
-  );
+  const userInvoices = invoices
+    .filter((invoice) => invoiceBelongsToShipper(invoice, currentShipper))
+    .sort((a, b) => getInvoiceTimestamp(b) - getInvoiceTimestamp(a));
 
   const filteredInvoices = userInvoices.filter((r) => {
     const searchLower = searchValue.toLowerCase();
-    return [r.id, r.invoiceNo, r.cust, r.customerName]
+    const matchesSearch = [r.id, r.invoiceNo, r.cust, r.customerName]
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(searchLower));
+    return matchesSearch && (statusFilter === "All" || getShipperInvoiceStatus(r) === statusFilter);
   });
+  const paidInvoiceCount = userInvoices.filter((invoice) => getShipperInvoiceStatus(invoice) === "Paid").length;
+  const pendingInvoiceCount = userInvoices.filter((invoice) => getShipperInvoiceStatus(invoice) === "Pending").length;
+  const pendingBalance = userInvoices
+    .filter((invoice) => getShipperInvoiceStatus(invoice) === "Pending")
+    .reduce((total, invoice) => total + Math.abs(getInvoiceAmount(invoice)), 0);
 
   const invoiceShipments = (userShipments || []).filter(
     (shipment) => getShipmentDateKey(shipment) === requestedInvoiceDate
@@ -152,36 +149,6 @@ function ClientInvoices() {
     0
   );
 
-  const handleGenerate = async (e) => {
-    e.preventDefault();
-    const selectedShipper = shippers.find((shipper) => getShipperKey(shipper) === cust);
-    if (!selectedShipper) {
-      alert("Please select a shipper.");
-      return;
-    }
-
-    if (!amount) {
-      alert("Please enter invoice amount.");
-      return;
-    }
-
-    await generateInvoice({
-      cust: selectedShipper.name || selectedShipper.company || "Shipper",
-      amount: parseFloat(amount),
-      status,
-      shipperId: getShipperKey(selectedShipper),
-      shipperAccount: selectedShipper.accNum || "",
-    });
-
-    setAmount("");
-    setCust("");
-    setSuccess(true);
-    setTimeout(() => {
-      setSuccess(false);
-      setShowModal(false);
-    }, 1000);
-  };
-
   const handleInvoiceRequest = (e) => {
     e.preventDefault();
     setRequestedInvoiceDate(invoiceRequestDate);
@@ -197,44 +164,80 @@ function ClientInvoices() {
     }, settings);
   };
 
-  const YELLOW = settings.accentColor || "#F4C430";
-
   return (
     <div className="relative">
+      <div className="space-y-5 p-5 lg:p-8">
+      <div className="grid gap-4 sm:grid-cols-3">
+        {[
+          ["Total invoices", userInvoices.length, FileText],
+          ["Paid", paidInvoiceCount, Check],
+          ["Pending balance", formatPKR(pendingBalance), Download],
+        ].map(([label, value, Icon]) => (
+          <Card key={label} className="flex items-center justify-between p-5">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
+              <p className="mt-2 text-xl font-bold text-[#0A2342]">{value}</p>
+              {label === "Pending balance" && (
+                <p className="mt-1 text-xs text-slate-400">{pendingInvoiceCount} pending invoice{pendingInvoiceCount === 1 ? "" : "s"}</p>
+              )}
+            </div>
+            <Icon size={20} className="text-slate-400" />
+          </Card>
+        ))}
+      </div>
       <TableShell
-        title="Invoices"
-        subtitle="Billing documents and payment history"
+        title="My Invoices"
+        subtitle="View payment status and download your invoice PDFs"
         actions={
-          userRole === "client" ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter invoices by payment status"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+            >
+              {["All", "Pending", "Paid", "Draft", "Overdue", "Cancelled"].map((item) => (
+                <option key={item} value={item}>{item === "All" ? "All statuses" : item}</option>
+              ))}
+            </select>
             <Button onClick={() => setShowRequestModal(true)}>
               <Plus size={15} /> Request Invoice
             </Button>
-          ) : (
-            <Button onClick={() => setShowModal(true)}>
-              <Plus size={15} /> Generate Invoice
-            </Button>
-          )
+          </div>
         }
         searchValue={searchValue}
         onSearchChange={(e) => setSearchValue(e.target.value)}
-        searchPlaceholder="Search invoices by ID or customer..."
-        columns={["Invoice", "Customer", "Amount", "Status", "Date", "Actions"]}
+        searchPlaceholder="Search by invoice number..."
+        columns={["Invoice", "Amount", "Status", "Invoice Date", "Download"]}
         rows={filteredInvoices}
         renderRow={(r, i) => (
           <tr key={r._docId || r.id || i} className="border-b border-slate-50 hover:bg-slate-50/60 transition-colors">
             <td className="py-3.5 font-semibold text-[#0A2342] pr-4">{r.invoiceNo || r.id}</td>
-            <td className="py-3.5 text-slate-600 pr-4">{r.cust || r.customerName}</td>
-            <td className="py-3.5 text-slate-500 pr-4">
-              {r.amount || (r.netTotal != null ? `Rs ${Number(r.netTotal).toLocaleString()}` : "—")}
+            <td className="py-3.5 text-slate-700 pr-4 tabular-nums">
+              {formatPKR(Math.abs(getInvoiceAmount(r)))}
             </td>
             <td className="py-3.5 pr-4">
-              <StatusPill s={(r.paymentStatus || r.status) === "Paid" ? "Delivered" : "Pending"} />
+              {(() => {
+                const invoiceStatus = getShipperInvoiceStatus(r);
+                const statusClass = {
+                  Paid: "bg-emerald-100 text-emerald-700",
+                  Pending: "bg-amber-100 text-amber-700",
+                  Draft: "bg-slate-100 text-slate-600",
+                  Overdue: "bg-red-100 text-red-700",
+                  Cancelled: "bg-slate-100 text-slate-500",
+                }[invoiceStatus] || "bg-blue-100 text-blue-700";
+                return (
+                  <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${statusClass}`}>
+                    {invoiceStatus}
+                  </span>
+                );
+              })()}
             </td>
             <td className="py-3.5 text-slate-400 pr-4">
-              {r.date || (r.invoiceDate ? new Date(r.invoiceDate).toLocaleDateString() : "—")}
+              {getInvoiceDisplayDate(r)}
             </td>
             <td className="py-3.5">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center">
                 <button
                   onClick={async () => {
                     try {
@@ -256,22 +259,10 @@ function ClientInvoices() {
                     }
                   }}
                   className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-[#0A2342] transition-colors"
-                  title="Download Official Invoice PDF"
+                  aria-label={`Download invoice ${r.invoiceNo || r.id} as PDF`}
+                  title="Download invoice PDF"
                 >
                   <Download size={15} />
-                </button>
-                <button
-                  onClick={() => {
-                    if (confirm(`Delete invoice ${r.invoiceNo || r.id}?`)) {
-                      deleteInvoice(r._docId || r.id).catch((error) => {
-                        alert(error?.message || "Could not delete this invoice.");
-                      });
-                    }
-                  }}
-                  className="p-1.5 hover:bg-red-50 rounded-lg text-slate-400 hover:text-red-600 transition-colors"
-                  title="Delete Invoice"
-                >
-                  <Trash2 size={15} />
                 </button>
               </div>
             </td>
@@ -418,78 +409,7 @@ function ClientInvoices() {
         </div>
       )}
 
-      {showModal && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0" onClick={() => setShowModal(false)} />
-          <Card className="p-6 w-full max-w-md relative z-10 animate-fadeUp max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
-              <h3 className="font-display font-bold text-[#0A2342] text-[16px] flex items-center gap-2">
-                <FileText size={18} style={{ color: YELLOW }} /> Generate Invoice
-              </h3>
-              <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600">
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleGenerate} className="space-y-4">
-              <Field label="Select Shipper">
-                <select
-                  required
-                  value={cust}
-                  onChange={(e) => setCust(e.target.value)}
-                  className={inputCls}
-                  disabled={shippers.length === 0}
-                >
-                  <option value="">-- Select Shipper --</option>
-                  {shippers.map((shipper) => (
-                    <option key={getShipperKey(shipper)} value={getShipperKey(shipper)}>
-                      {shipper.name || shipper.company || "Shipper"}
-                      {shipper.accNum ? ` (Account #${shipper.accNum})` : ""}
-                    </option>
-                  ))}
-                </select>
-                {shippers.length === 0 && (
-                  <span className="mt-1 block text-xs text-slate-400">No shipper accounts are available.</span>
-                )}
-              </Field>
-
-              <Field label="Invoice Amount (Rs)">
-                <input
-                  type="number"
-                  required
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className={inputCls}
-                  placeholder="e.g. 5200"
-                />
-              </Field>
-
-              <Field label="Payment Status">
-                <select value={status} onChange={(e) => setStatus(e.target.value)} className={inputCls}>
-                  <option value="Pending">Pending</option>
-                  <option value="Paid">Paid</option>
-                </select>
-              </Field>
-
-              {success && (
-                <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl text-xs flex items-center gap-2">
-                  <Check size={14} />
-                  <span>Invoice generated successfully!</span>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit">
-                  Generate
-                </Button>
-              </div>
-            </form>
-          </Card>
-        </div>
-      )}
+      </div>
     </div>
   );
 }
