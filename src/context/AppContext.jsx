@@ -518,6 +518,10 @@ export function AppProvider({ children }) {
           const uid = currentUser?.uid || "";
           const accountNumber = String(currentShipper?.accNum || "");
           const shipperDocId = String(currentShipper?._docId || "");
+          const tokenClaims = (await currentUser.getIdTokenResult()).claims;
+          if (cancelled) return;
+          const hasShipperAccountClaim =
+            accountNumber && String(tokenClaims.shipperAccNum || "") === accountNumber;
           const subscribeOwnedCollection = (collectionName, criteria, setter, onInitialSnapshots) => {
             const snapshotsByQuery = new Map();
             const activeCriteria = [];
@@ -566,8 +570,8 @@ export function AppProvider({ children }) {
           const ownerCriteria = (emailField, uidField, accountField, idField) => [
             { field: emailField, value: email },
             { field: uidField, value: uid },
-            { field: accountField, value: accountNumber },
-            { field: idField, value: shipperDocId },
+            ...(hasShipperAccountClaim ? [{ field: accountField, value: accountNumber }] : []),
+            ...(shipperDocId ? [{ field: idField, value: shipperDocId }] : []),
           ];
 
           subscribeOwnedCollection("shipments", [
@@ -579,12 +583,14 @@ export function AppProvider({ children }) {
           subscribeOwnedCollection("pickups", [
             { field: "customerEmail", value: email },
             { field: "customerUid", value: uid },
-            { field: "customerAccNum", value: accountNumber },
+            ...(hasShipperAccountClaim
+              ? [{ field: "customerAccNum", value: accountNumber }]
+              : []),
           ], setPickups);
           subscribeOwnedCollection("invoices", [
             ...ownerCriteria("shipperEmail", "shipperUid", "shipperAccount", "shipperId"),
-            { field: "customerId", value: shipperDocId },
-            { field: "accountNumber", value: accountNumber },
+            ...(shipperDocId ? [{ field: "customerId", value: shipperDocId }] : []),
+            ...(hasShipperAccountClaim ? [{ field: "accountNumber", value: accountNumber }] : []),
           ], setInvoices);
           subscribeOwnedCollection("billingLedger", [
             ...ownerCriteria("shipperEmail", "shipperUid", "shipperAccount", "shipperId"),
@@ -601,12 +607,14 @@ export function AppProvider({ children }) {
           subscribeOwnedCollection("tickets", [
             { field: "customerEmail", value: email },
             { field: "customerUid", value: uid },
-            { field: "customerAccNum", value: accountNumber },
+            ...(hasShipperAccountClaim
+              ? [{ field: "customerAccNum", value: accountNumber }]
+              : []),
           ], setTickets);
           subscribeOwnedCollection("codSettlements", [
             ...ownerCriteria("shipperEmail", "shipperUid", "shipperAccount", "shipperId"),
-            { field: "customerId", value: shipperDocId },
-            { field: "accountNumber", value: accountNumber },
+            ...(shipperDocId ? [{ field: "customerId", value: shipperDocId }] : []),
+            ...(hasShipperAccountClaim ? [{ field: "accountNumber", value: accountNumber }] : []),
           ], setCodSettlements);
 
           unsubs.push(onSnapshot(
