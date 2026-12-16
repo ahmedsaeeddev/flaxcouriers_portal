@@ -7,7 +7,7 @@ import { exportToCSV, generateAWB, generateLoadSheet, generateBarcodeSheet } fro
 import { parseBulkShipmentCSV } from "../lib/bulkCsv";
 import * as XLSX from "xlsx";
 
-const SAMPLE_CSV = `Receiver Name,Receiver Phone,City,Address,Area,Weight (kg),Pieces,COD Amount,Service Type,Shopify Order ID`;
+const SAMPLE_CSV = `Receiver Name,Receiver Phone,City,Address,Area,Weight (kg),Pieces,COD Amount,Service Type,Order Number,External ID`;
 
 export default function BulkBooking({ go }) {
   const { addBulkShipments, shipments, settings } = useContext(AppContext);
@@ -40,7 +40,7 @@ export default function BulkBooking({ go }) {
 
   const handleBulkUpload = async () => {
     if (parsedRows.length === 0) {
-      alert("Please upload a CSV file or click 'Load Sample Template' first.");
+      alert("Please upload a CSV or Excel file or click 'Load Sample Template' first.");
       return;
     }
     setIsImporting(true);
@@ -152,7 +152,7 @@ export default function BulkBooking({ go }) {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <Card className="p-6 lg:col-span-2 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-display font-bold text-[#0A2342] text-[15px]">Upload CSV Consignment Data</h3>
+            <h3 className="font-display font-bold text-[#0A2342] text-[15px]">Upload CSV or Excel Consignment Data</h3>
             <button
               onClick={() => {
                 setCsvText(SAMPLE_CSV);
@@ -178,7 +178,7 @@ export default function BulkBooking({ go }) {
             >
               <FileUp size={48} className={`mx-auto mb-4 ${isDragging ? "text-[#F4C430]" : "text-slate-400"}`} />
               <h4 className="font-semibold text-slate-700 mb-2">
-                {isDragging ? "Drop your CSV file here" : "Drag & Drop CSV File Here"}
+                {isDragging ? "Drop your CSV or Excel file here" : "Drag & Drop CSV or Excel File Here"}
               </h4>
               <p className="text-sm text-slate-500 mb-4">or</p>
               <button
@@ -222,7 +222,7 @@ export default function BulkBooking({ go }) {
           )}
 
           <p className="text-[11px] text-slate-400">
-            Note: Shopify Order ID is linked to the auto-generated FLX tracking ID. You can track the parcel using either the FLX CN or the Shopify Order ID.
+            Order numbers and other columns marked ID are saved as tracking references. You can find a parcel by its FLX CN or any imported ID.
           </p>
 
           {imported && (
@@ -273,7 +273,8 @@ export default function BulkBooking({ go }) {
               <thead>
                 <tr className="text-left text-slate-400 border-b border-slate-100 bg-slate-50">
                   <th className="pb-2 px-2 w-8">#</th>
-                  <th className="pb-2 px-2">Shopify/Ext ID</th>
+                  <th className="pb-2 px-2">Order Number</th>
+                  <th className="pb-2 px-2">Other ID</th>
                   <th className="pb-2 px-2">Receiver Name *</th>
                   <th className="pb-2 px-2">Phone</th>
                   <th className="pb-2 px-2">Address</th>
@@ -293,7 +294,19 @@ export default function BulkBooking({ go }) {
                       <td className="py-2 px-2 text-slate-400 font-mono">{i + 1}</td>
                       <td className="py-2 px-2">
                         <input
-                          aria-label={`Shopify/Ext ID, row ${i + 1}`}
+                          aria-label={`Order number, row ${i + 1}`}
+                          value={r.orderId || ""}
+                          onChange={(e) => updateParsedRow(i, "orderId", e.target.value)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            deleteCell(i, "orderId");
+                          }}
+                          className="w-full min-w-[100px] rounded-md border border-slate-200 px-2 py-1.5 text-slate-600 outline-none focus:border-[#F4C430]"
+                        />
+                      </td>
+                      <td className="py-2 px-2">
+                        <input
+                          aria-label={`Other ID, row ${i + 1}`}
                           value={r.externalRef || ""}
                           onChange={(e) => updateParsedRow(i, "externalRef", e.target.value)}
                           onContextMenu={(e) => {

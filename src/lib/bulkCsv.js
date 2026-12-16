@@ -4,6 +4,12 @@ const normalizeHeader = (value) =>
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 
+const isIdHeader = (value) =>
+  String(value || "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[^a-z0-9]+/i)
+    .some((part) => part.toLowerCase() === "id");
+
 const parseCSVLine = (line) => {
   const result = [];
   let current = "";
@@ -52,18 +58,27 @@ export function parseBulkShipmentCSV(text) {
     pieces: ["pieces", "quantity", "lineitemquantity", "qty"],
     codAmount: ["codamount", "couriercod", "couriercodamount", "cod"],
     serviceType: ["servicetype", "service"],
+    orderId: [
+      "customerordernumber",
+      "customerorderno",
+      "ordernumber",
+      "ordernum",
+      "orderno",
+      "orderid",
+      "orderreference",
+      "orderref",
+      "shopifyorderid",
+      "shopifyordername",
+      "ordername",
+      "order",
+    ],
     externalRef: [
       "couriertracking",
       "couriertrackingid",
       "shopifytrackingid",
-      "shopifyorderid",
       "shopifyid",
-      "shopifyordername",
       "externalref",
       "extid",
-      "orderid",
-      "ordernumber",
-      "ordername",
       "name",
       "id",
       "cn",
@@ -80,6 +95,7 @@ export function parseBulkShipmentCSV(text) {
         pieces: -1,
         codAmount: 8,
         serviceType: -1,
+        orderId: -1,
         externalRef: 0,
       }
     : {
@@ -92,12 +108,19 @@ export function parseBulkShipmentCSV(text) {
         pieces: 6,
         codAmount: 7,
         serviceType: 8,
+        orderId: -1,
         externalRef: 9,
       };
 
+  const orderIdIndex = indexes.orderId
+    .map((alias) => normalizedHeaders.indexOf(alias))
+    .find((match) => match !== -1);
+  const idHeaderIndexes = header
+    .map((name, index) => isIdHeader(name) ? index : -1)
+    .filter((index) => index !== -1 && index !== orderIdIndex);
   const anyHeaderMatched = Object.values(indexes).some((aliases) =>
     aliases.some((alias) => normalizedHeaders.includes(alias))
-  );
+  ) || idHeaderIndexes.length > 0;
 
   const columnIndex = (field) => {
     const aliases = indexes[field];
@@ -105,6 +128,9 @@ export function parseBulkShipmentCSV(text) {
       .map((alias) => normalizedHeaders.indexOf(alias))
       .find((match) => match !== -1);
     if (index !== undefined) return index;
+    if (field === "externalRef" && idHeaderIndexes.length > 0) {
+      return idHeaderIndexes[0];
+    }
     return anyHeaderMatched ? -1 : fallbackIndexes[field];
   };
 
@@ -119,6 +145,9 @@ export function parseBulkShipmentCSV(text) {
     const parts = parseCSVLine(line);
     const city = value(parts, "city");
     const courierTracking = value(parts, "externalRef");
+    const trackingAliases = idHeaderIndexes
+      .map((index) => parts[index] || "")
+      .filter((alias) => alias && alias !== courierTracking);
     return {
       receiverName: value(parts, "receiverName"),
       receiverPhone: value(parts, "receiverPhone"),
@@ -129,8 +158,10 @@ export function parseBulkShipmentCSV(text) {
       pieces: parseInt(value(parts, "pieces"), 10) || 1,
       codAmount: parseFloat(value(parts, "codAmount").replace(/[^\d.]/g, "")) || 0,
       serviceType: value(parts, "serviceType"),
+      orderId: value(parts, "orderId"),
       externalRef: courierTracking,
-      courierTrackingId: courierTracking, // Also populate as courierTrackingId for tracking lookup
+      courierTrackingId: courierTracking,
+      trackingAliases,
     };
   });
 }
