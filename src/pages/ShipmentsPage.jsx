@@ -447,7 +447,14 @@ export default function ShipmentsPage({ go }) {
       const results = await Promise.allSettled(ids.map((id) => deleteShipment(id)));
       const failed = results.filter((r) => r.status === "rejected").length;
       if (failed > 0) {
-        setBulkDeleteError(`${failed} of ${ids.length} parcel(s) could not be deleted.`);
+        const failureDetails = results.flatMap((result, index) =>
+          result.status === "rejected"
+            ? [`${ids[index]}: ${result.reason?.message || "Unknown error"}`]
+            : []
+        );
+        setBulkDeleteError(
+          `${failed} of ${ids.length} parcel(s) could not be deleted. ${failureDetails.slice(0, 3).join(" ")}`
+        );
       } else {
         setSelectedIds([]);
         setBulkDeleteOpen(false);
