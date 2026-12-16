@@ -141,6 +141,12 @@ async function addBrandLogo(doc, settings, companyName, x, y, width, height) {
 function drawMinimalAWB(doc, shipment, settings, barcodeDataUrl, qrDataUrl, top = 4) {
   const companyName = settings.companyName || "Flax Couriers";
   const trackingId = shipment.id || shipment.trackingId || "-";
+  const orderId =
+    shipment.orderId ||
+    shipment.shopifyOrderId ||
+    shipment.externalRef ||
+    shipment.shopifyTrackingId ||
+    "—";
   const codAmount = Number(shipment.codAmount || String(shipment.cod || "").replace(/[^\d.-]/g, "")) || 0;
   const pageWidth = doc.internal.pageSize.getWidth();
   const left = 7;
@@ -251,6 +257,12 @@ function drawMinimalAWB(doc, shipment, settings, barcodeDataUrl, qrDataUrl, top 
     doc.text(addressLines.slice(0, 2), textX, detailsBodyY + 9);
     doc.text(`Mobile: ${shipment.receiverPhone || "—"}`, textX, detailsBodyY + 17);
     doc.text(`City: ${destinationCity}`, textX, detailsBodyY + 21);
+    doc.setFont("helvetica", "bold");
+    doc.text("Order ID / Ref:", textX, detailsBodyY + 26);
+    doc.setFont("helvetica", "normal");
+    doc.text(String(orderId), textX + 20, detailsBodyY + 26, {
+      maxWidth: textWidth - 20,
+    });
 
     // Scannable QR code (tracking link) — right side of consignee box
     if (qrDataUrl) {
@@ -295,6 +307,12 @@ function drawMinimalAWB(doc, shipment, settings, barcodeDataUrl, qrDataUrl, top 
 function drawSingleAWBBlock(doc, startY, shipment, settings, qrDataUrl, barcodeDataUrl) {
   const companyName = (settings.companyName || "FLAX COURIER").toUpperCase();
   const trackingId = (shipment.id || "FLX93820428").toUpperCase();
+  const orderId =
+    shipment.orderId ||
+    shipment.shopifyOrderId ||
+    shipment.externalRef ||
+    shipment.shopifyTrackingId ||
+    "—";
   const serviceType = (shipment.serviceType || "OVERNIGHT").toUpperCase();
   const codNum = parseInt((shipment.cod || "0").replace(/[^\d]/g, "")) || 0;
   const hasCOD = codNum > 0;
@@ -439,7 +457,7 @@ function drawSingleAWBBlock(doc, startY, shipment, settings, qrDataUrl, barcodeD
   };
 
   printLeft("Tracking#", trackingId);
-  printLeft("Order ID", "0166");
+  printLeft("Order ID / Ref", orderId);
   printLeft("Book Date", todayStr);
   printLeft("Print Date", todayStr);
   printLeft("Origin City", (shipment.senderCity || "KARACHI").toUpperCase());
