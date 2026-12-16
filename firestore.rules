@@ -94,7 +94,11 @@ service cloud.firestore {
          request.resource.data.createdByUid == request.auth.uid);
       allow update: if isAdmin();
       allow delete: if isAdmin() ||
-        (isShipperOwner(resource.data) && resource.data.status == "Booked");
+        (sessionIsValid() &&
+         resource.data.status == "Booked" &&
+         (isShipperOwner(resource.data) ||
+          ("createdByUid" in resource.data &&
+           resource.data.createdByUid == request.auth.uid)));
     }
 
     match /invoices/{invoiceId} {
