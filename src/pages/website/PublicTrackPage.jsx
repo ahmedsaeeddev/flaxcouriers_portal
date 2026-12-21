@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Link, useSearchParams } from "react-router-dom";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "../../firebase/firebase";
 import {
   AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, Copy, Info, Loader2,
   MapPin, Package, PackageSearch, Search, ShieldCheck,
@@ -36,29 +38,11 @@ export default function PublicTrackPage() {
 
     setLoading(true);
     try {
-      const response = await fetch("/api/trackPublicShipment", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ trackingNumber }),
-      });
-      let payload;
-      try {
-        payload = await response.json();
-      } catch {
-        throw new Error("Tracking service returned an invalid response.");
-      }
-
-      if (response.status === 404 && payload?.error?.code === "not-found") {
-        if (requestId === searchRequest.current) setSearched(true);
-        return;
-      }
-      if (!response.ok) {
-        const error = new Error(payload?.error?.message || "Tracking request failed.");
-        error.code = payload?.error?.code;
-        throw error;
-      }
+      const trackShipment = httpsCallable(functions, "trackPublicShipment");
+      const response = await trackShipment({ trackingNumber });
       if (requestId !== searchRequest.current) return;
-      const shipment = payload?.shipment;
+
+      const shipment = response?.data?.shipment;
       if (!shipment || typeof shipment.id !== "string") {
         throw new Error("Tracking service returned an invalid shipment response.");
       }
@@ -66,9 +50,12 @@ export default function PublicTrackPage() {
       setSearched(true);
     } catch (error) {
       if (requestId !== searchRequest.current) return;
-      if (error.code === "invalid-argument") {
+      const errorCode = String(error.code || "").replace(/^functions\//, "");
+      if (errorCode === "invalid-argument") {
         setLookupError("Enter a valid tracking number and try again.");
-      } else if (error.code === "ambiguous") {
+      } else if (errorCode === "not-found") {
+        setSearched(true);
+      } else if (errorCode === "failed-precondition" || errorCode === "ambiguous") {
         setLookupError("This tracking number matches multiple shipments. Please contact the team.");
       } else {
         console.error("Public shipment tracking failed:", error);

@@ -17,7 +17,7 @@ export const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
 export const auth = getAuth(app);
-export const functions = getFunctions(app);
+export const functions = getFunctions(app, "us-central1");
 export const analytics = getAnalytics(app);
 
 // Secondary app: used to create shipper Firebase Auth accounts without
