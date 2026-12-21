@@ -16,7 +16,7 @@ import {
   Trash2,
   Download,
 } from "lucide-react";
-import { useApp } from "../context/AppContext";
+import { useApp, isShipperCustomer } from "../context/AppContext";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import {
@@ -37,6 +37,10 @@ export default function InvoiceFormPage({ readOnly = false }) {
   const { id } = useParams();
   const navigate = useNavigate();
   const { shipments, customers, currentUser, settings, invoices, invoiceParcels, createInvoice, updateInvoice } = useApp();
+  const shipperCustomers = useMemo(
+    () => (customers || []).filter(isShipperCustomer),
+    [customers]
+  );
   const isExisting = !!id;
   const invoiceRecord = isExisting
     ? (invoices || []).find((invoice) => invoice._docId === id || invoice.id === id)
@@ -446,7 +450,7 @@ export default function InvoiceFormPage({ readOnly = false }) {
   };
 
   // Get selected customer
-  const selectedCustomer = customers.find((c) => c._docId === form.customerId || c.id === form.customerId);
+  const selectedCustomer = shipperCustomers.find((c) => c._docId === form.customerId || c.id === form.customerId);
   const dailyOverview = useMemo(
     () => getInvoiceDailyOverview(form, shipments, customers),
     [shipments, customers, form.customerId, form.parcelFrom, form.parcelTo]
@@ -524,14 +528,14 @@ export default function InvoiceFormPage({ readOnly = false }) {
               {/* Top Bar Fields */}
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6 p-4 bg-slate-50 rounded-lg">
                 <div>
-                  <label className="text-xs text-slate-600 uppercase">Customer</label>
+                  <label className="text-xs text-slate-600 uppercase">Shipper</label>
                   <select
                     value={form.customerId}
                     onChange={(e) => handleCustomerChange(e.target.value)}
                     className="w-full border-b border-slate-300 bg-transparent py-1 text-sm focus:outline-none focus:border-slate-500"
                   >
-                    <option value="">Select Customer</option>
-                    {customers.map((c) => (
+                    <option value="">Select Shipper</option>
+                    {shipperCustomers.map((c) => (
                       <option key={c._docId || c.id} value={c._docId || c.id}>
                         {c.name || c.company}
                       </option>
@@ -627,7 +631,7 @@ export default function InvoiceFormPage({ readOnly = false }) {
                 {/* Right Column - Customer Info */}
                 <div>
                   <h3 className="font-semibold text-slate-700 mb-3 flex items-center gap-2">
-                    <User size={16} /> Customer Information
+                    <User size={16} /> Shipper Information
                   </h3>
                   {selectedCustomer ? (
                     <div className="space-y-2 text-sm">
@@ -652,7 +656,7 @@ export default function InvoiceFormPage({ readOnly = false }) {
                       </div>
                     </div>
                   ) : (
-                    <div className="text-slate-400 italic">Select a customer to view details</div>
+                    <div className="text-slate-400 italic">Select a shipper to view details</div>
                   )}
                 </div>
               </div>
