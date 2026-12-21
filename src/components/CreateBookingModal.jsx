@@ -1,7 +1,7 @@
 import React, { useState, useContext, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { X, Edit2, Plus, RefreshCw, Check } from "lucide-react";
-import { AppContext } from "../context/AppContext";
+import { AppContext, isShipperCustomer } from "../context/AppContext";
 import { useLanguage } from "../context/LanguageContext";
 
 const CITIES = [
@@ -12,6 +12,7 @@ const CITIES = [
 export default function CreateBookingModal({ isOpen, onClose }) {
   const { addShipment, customers, userRole, currentShipper, currentUser } = useContext(AppContext);
   const { t } = useLanguage();
+  const shipperCustomers = (customers || []).filter(isShipperCustomer);
 
   const [cn, setCn] = useState("");
   const [shipper, setShipper] = useState("");
@@ -53,9 +54,11 @@ export default function CreateBookingModal({ isOpen, onClose }) {
 
       if (currentShipper) {
         setShipper(currentShipper.name || currentShipper.company || "");
-      } else if (customers && customers.length > 0) {
-        const first = customers[0];
+      } else if (shipperCustomers.length > 0) {
+        const first = shipperCustomers[0];
         setShipper(first.name || first.company || first.email || "");
+      } else {
+        setShipper("");
       }
     }
   }, [isOpen, currentShipper, customers]);
@@ -175,8 +178,8 @@ export default function CreateBookingModal({ isOpen, onClose }) {
                       onChange={(e) => setShipper(e.target.value)}
                       className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded outline-none focus:border-[#F4C430]"
                     >
-                      {customers && customers.length > 0 ? (
-                        customers.map((c) => (
+                      {shipperCustomers.length > 0 ? (
+                        shipperCustomers.map((c) => (
                           <option key={c._docId || c.name} value={c.name || c.company}>
                             {c.name || c.company} {c.accNum ? `(#${c.accNum})` : ""}
                           </option>

@@ -147,7 +147,7 @@ const createPaymentLedgerEntry = (payment, paymentId, customers) => {
 
 // Shipper customers are the accounts that own shipments (role client/shipper
 // or an account number). Receiver-only customers are excluded.
-const isShipperCustomer = (customer) =>
+export const isShipperCustomer = (customer) =>
   Boolean(customer) &&
   (customer.role === "client" || customer.role === "shipper" || Boolean(customer.accNum));
 
